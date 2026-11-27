@@ -304,19 +304,17 @@ internal fun ExerciseFormScreen(
     Column(Modifier.fillMaxSize().imePadding()) {
         StepHeader(if (existing == null) "Nowe ćwiczenie" else "Popraw ćwiczenie", 0, 1, onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            OutlinedTextField(
+            TextLine(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Nazwa") },
-                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
 
             FieldLabel("Partia")
-            OutlinedTextField(
+            TextLine(
                 value = muscle,
                 onValueChange = { muscle = it },
-                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             ChipRow(

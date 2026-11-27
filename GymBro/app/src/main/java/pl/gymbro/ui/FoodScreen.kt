@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.StrokeCap
@@ -49,10 +51,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.Food
 import pl.gymbro.data.FoodLogEntry
+import pl.gymbro.data.FoodScope
 import pl.gymbro.data.Meal
 import pl.gymbro.data.Nutrients
-import pl.gymbro.data.Phase
-import pl.gymbro.data.ProfileRepository
 import pl.gymbro.data.Recipe
 import pl.gymbro.data.todayEpochDay
 import pl.gymbro.net.Barcodes
@@ -60,7 +61,6 @@ import pl.gymbro.net.OpenFoodFacts
 import pl.gymbro.nutrition.NutritionRepos
 import pl.gymbro.nutrition.NutritionReview
 import pl.gymbro.nutrition.Portions
-import pl.gymbro.nutrition.Targets
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -90,13 +90,6 @@ fun FoodScreen() {
     var day by remember { mutableStateOf(todayEpochDay()) }
     var today by remember { mutableStateOf<NutritionReview.Today?>(null) }
 
-    // Cel wagi ciała i tempo ustawia się w Profilu → Cel, razem z celem
-    // treningu. Tu tylko napis pod podsumowaniem, żeby było widać, z czego
-    // wziął się cel kalorii - dwa miejsca zmiany tej samej rzeczy kłóciłyby
-    // się ze szkicem Profilu.
-    val profileRepo = remember { ProfileRepository(context) }
-    var goal by remember { mutableStateOf<Pair<Phase, Double>?>(null) }
-
     // Niepusty posiłek znaczy „jesteśmy w widoku szukania i dodajemy do niego".
     var searchFor by remember { mutableStateOf<Meal?>(null) }
     var quickAddTo by remember { mutableStateOf<Meal?>(null) }
@@ -110,7 +103,19 @@ fun FoodScreen() {
     // Okno porcji otwarte dla zaznaczonego produktu: ustawia ilosc, nie dodaje.
     var pickingForSelection by remember { mutableStateOf(false) }
     var newProduct by remember { mutableStateOf<NewProduct?>(null) }
+    // Nowy produkt wpisywany ze skanu skladnika dania. Osobno od [newProduct],
+    // bo konczy sie powrotem do edytora dania, nie wpisem do dziennika.
+    var newIngredient by remember { mutableStateOf<NewIngredient?>(null) }
+    // Pytanie "skan czy recznie" po Nowy produkt - z posilkiem, do ktorego dopisac.
+    var newProductFor by remember { mutableStateOf<Meal?>(null) }
+    // Ulubione - kilkadziesiat identyfikatorow, trzymane tu, bo gwiazdka
+    // jest i na liscie, i w oknie porcji, i w wyborze skladnika.
+    var favorites by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var searchScope by remember { mutableStateOf(FoodScope.ALL) }
     var status by remember { mutableStateOf<String?>(null) }
+    // Potwierdzenie u gory ekranu, znika samo - patrz [TopNotice]. `status`
+    // zostaje na komunikaty w trakcie pracy: szukanie w sieci, brak zasiegu.
+    var notice by remember { mutableStateOf<Notice?>(null) }
 
     // Wlasne posilki: lista i edytor. Dwa osobne stany, nie jeden, bo
     // z edytora wraca sie do listy, a z listy do szukania - gdyby byl
@@ -133,15 +138,21 @@ fun FoodScreen() {
     }
 
     // Zaznaczenia nie przechodza na nastepne wejscie w szukanie ani na inny posilek.
-    LaunchedEffect(searchFor) { selected = emptyMap() }
+    // Filtr tez wraca do wszystkich produktow: ostatnio jedzone to najlepsza
+    // lista startowa, a zapamietany filtr ulubionych chowalby ja przy kazdym wejsciu.
+    LaunchedEffect(searchFor) { selected = emptyMap(); searchScope = FoodScope.ALL }
+
+    fun toggleFavorite(food: Food) {
+        val on = food.id !in favorites
+        favorites = if (on) favorites + food.id else favorites - food.id
+        scope.launch(Dispatchers.IO) { repos.foods.setFavorite(food.id, on) }
+    }
 
     // Dni tygodnia z wpisami - kropki na pasku dni.
     var filled by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     suspend fun reload() {
-        goal = withContext(Dispatchers.IO) {
-            profileRepo.get().let { it.phase to Targets.effectiveRatePct(it.phase, it.dietRatePct) }
-        }
+        favorites = withContext(Dispatchers.IO) { repos.foods.favoriteIds() }
         today = withContext(Dispatchers.IO) { NutritionReview.refresh(day, repos) }
         val monday = weekStartDay(day)
         filled = withContext(Dispatchers.IO) { repos.diary.daysWithEntries(monday, monday + 6) }
@@ -209,11 +220,15 @@ fun FoodScreen() {
      * porcji i ląduje w dzienniku, a tutaj ma po prostu wrócić do edytora
      * dania. Dlatego zwraca produkt, zamiast ustawiać stan ekranu.
      *
-     * Produktu, którego nie ma ani lokalnie, ani w Open Food Facts, **nie
-     * otwieramy tu do wpisania ręcznego**. Formularz nowego produktu
-     * prowadzi do dziennika i wyprowadziłby z edytora w połowie składania
-     * dania. Zostaje komunikat i szukanie po nazwie - rzadki przypadek
-     * kosztuje jedno przejście więcej, zamiast gubić całą robotę.
+     * Kod, którego nie ma ani lokalnie, ani w Open Food Facts, otwiera ten
+     * sam formularz nowego produktu, co skan przy posiłku - z kodem, więc
+     * następny skan znajdzie produkt lokalnie. Zapisany wraca do edytora
+     * dania jako wybrany składnik. Wcześniej zostawał tu sam komunikat
+     * „poszukaj po nazwie", a produktu, którego nie ma w bazie, po nazwie
+     * znaleźć się nie da - danie z nim nie dawało się złożyć wcale.
+     *
+     * Formularz czeka na odpowiedź poza [Busy]: pasek ładowania przez całe
+     * wpisywanie etykiety udawałby, że aplikacja nad czymś pracuje.
      */
     suspend fun scanIngredient(): Food? {
         val wynik = Barcodes.scan(context)
@@ -231,27 +246,38 @@ fun FoodScreen() {
         }
 
         status = "Szukam w Open Food Facts…"
-        return when (val lookup = withContext(Dispatchers.IO) { OpenFoodFacts.fetch(code) }) {
+        val lookup = Busy.track { withContext(Dispatchers.IO) { OpenFoodFacts.fetch(code) } }
+        val nowy = when (lookup) {
             is OpenFoodFacts.Lookup.Found -> {
-                val id = withContext(Dispatchers.IO) { repos.foods.upsertFromSource(lookup.food) }
+                val id = Busy.track { withContext(Dispatchers.IO) { repos.foods.upsertFromSource(lookup.food) } }
                 status = null
-                withContext(Dispatchers.IO) { repos.foods.byId(id) }
+                return withContext(Dispatchers.IO) { repos.foods.byId(id) }
             }
 
             OpenFoodFacts.Lookup.NotFound -> {
-                status = "Nie ma tego kodu w Open Food Facts - poszukaj po nazwie."
-                null
+                status = "Nie znaleziono tego kodu - wpisz produkt z etykiety."
+                NewIngredient(code, null, null)
             }
 
             is OpenFoodFacts.Lookup.Incomplete -> {
                 status = "W Open Food Facts brakuje danych: ${lookup.reason}."
-                null
+                NewIngredient(code, lookup.name, lookup.brand)
             }
 
+            // Brak zasięgu tak samo jak przy posiłku: formularz mimo wszystko.
             is OpenFoodFacts.Lookup.Failed -> {
-                status = "${lookup.reason}. Poszukaj po nazwie."
-                null
+                status = "${lookup.reason}. Możesz wpisać produkt ręcznie."
+                NewIngredient(code, null, null)
             }
+        }
+
+        newIngredient = nowy
+        return try {
+            nowy.answer.await()
+        } finally {
+            // Edytor zamkniety w trakcie (wstecz, zakladka) anuluje czekanie -
+            // formularz nie moze zostac na ekranie bez nikogo, kto czeka.
+            if (newIngredient === nowy) newIngredient = null
         }
     }
 
@@ -299,14 +325,16 @@ fun FoodScreen() {
             repos = repos,
             startFrom = editingRecipe,
             status = status,
-            onScan = { Busy.track { scanIngredient() } },
+            favorites = favorites,
+            onScan = { scanIngredient() },
             onSave = { recipe ->
                 scope.launch {
                     Busy.track {
                         withContext(Dispatchers.IO) { repos.recipes.save(recipe) }
                         recipeNew = false
                         editingRecipe = null
-                        status = "Zapisano: ${recipe.name}."
+                        status = null
+                        notice = Notice("Danie zapisane")
                         // Przepis jest wierszem katalogu, wiec zmiana moze
                         // dotknac wpisow juz widocznych w dzienniku.
                         Refresh.bump()
@@ -319,7 +347,8 @@ fun FoodScreen() {
                         withContext(Dispatchers.IO) { repos.recipes.delete(id) }
                         recipeNew = false
                         editingRecipe = null
-                        status = "Danie usunięte."
+                        status = null
+                        notice = Notice("Danie usunięte")
                         Refresh.bump()
                     }
                 }
@@ -351,7 +380,13 @@ fun FoodScreen() {
             onScan = { scan(meal) },
             onQuickAdd = { quickAddTo = meal },
             onMyMeals = { myMeals = true },
+            onNewDish = { recipeNew = true },
+            onNewProduct = { newProductFor = meal },
             onBack = { searchFor = null },
+            scope = searchScope,
+            onScope = { searchScope = it },
+            favorites = favorites,
+            onFavorite = { toggleFavorite(it) },
             selected = selected,
             onToggle = { food ->
                 if (selected.containsKey(food.id)) {
@@ -375,7 +410,8 @@ fun FoodScreen() {
                     }
                     selected = emptyMap()
                     searchFor = null
-                    status = "Dodano: " + plural(lista.size, "produkt", "produkty", "produktów")
+                    status = null
+                    notice = Notice(addedTo(meal))
                     reload()
                 }
             },
@@ -387,9 +423,9 @@ fun FoodScreen() {
             day = day,
             filled = filled,
             status = status,
-            goal = goal,
             onDay = { day = it; status = null },
             onAdd = { m -> status = null; searchFor = m },
+            onMyMeals = { status = null; myMeals = true },
             onEntry = { e ->
                 scope.launch {
                     editingFood = e.foodId?.let { id ->
@@ -409,6 +445,8 @@ fun FoodScreen() {
             lastGrams = pickingLastGrams,
             startGrams = if (wZaznaczeniu) selected[food.id]?.grams else null,
             confirmLabel = if (wZaznaczeniu) "Zaznacz" else null,
+            favorite = food.id in favorites,
+            onFavorite = { toggleFavorite(food) },
             onDismiss = { picking = null; pickingForSelection = false },
             onAdd = { grams ->
                 if (wZaznaczeniu) {
@@ -423,7 +461,8 @@ fun FoodScreen() {
                     }
                     picking = null
                     searchFor = null
-                    status = "Dodano: ${food.name}"
+                    status = null
+                    notice = Notice(addedTo(m))
                     reload()
                 }
             }
@@ -443,7 +482,8 @@ fun FoodScreen() {
                     }
                     quickAddTo = null
                     searchFor = null
-                    status = "Dodano: $name"
+                    status = null
+                    notice = Notice(addedTo(m))
                     reload()
                 }
             }
@@ -459,7 +499,8 @@ fun FoodScreen() {
                 scope.launch {
                     withContext(Dispatchers.IO) { repos.diary.update(updated) }
                     editing = null
-                    status = "Poprawiono wpis"
+                    status = null
+                    notice = Notice("Wpis poprawiony")
                     reload()
                 }
             },
@@ -467,7 +508,8 @@ fun FoodScreen() {
                 scope.launch {
                     withContext(Dispatchers.IO) { repos.diary.delete(entry.id) }
                     editing = null
-                    status = "Usunięto wpis"
+                    status = null
+                    notice = Notice("Wpis usunięty")
                     reload()
                 }
             }
@@ -495,6 +537,66 @@ fun FoodScreen() {
             }
         )
     }
+
+    // Nowy produkt: kod kreskowy albo reczny wpis. Skan idzie ta sama droga co
+    // ikona w polu szukania - produkt, ktory juz jest w katalogu albo w Open
+    // Food Facts, otwiera porcje zamiast drugiego wpisu; nieznany kod
+    // otwiera formularz z kodem. Reczny wpis to formularz bez kodu.
+    newProductFor?.let { m ->
+        ActionSheet(
+            onDismiss = { newProductFor = null },
+            icon = Icons.Filled.Add,
+            tone = MaterialTheme.colorScheme.primary,
+            title = "Nowy produkt",
+            text = "Zeskanuj kod z opakowania - wartości z etykiety często są już w bazie. " +
+                "Bez kodu wpiszesz je sam.",
+            primary = SheetAction("Zeskanuj kod kreskowy") {
+                newProductFor = null
+                scan(m)
+            },
+            secondary = SheetAction("Wpisz ręcznie") {
+                newProductFor = null
+                status = null
+                newProduct = NewProduct(null, null, null, m)
+            }
+        )
+    }
+
+    newIngredient?.let { nowy ->
+        OwnProductDialog(
+            barcode = nowy.barcode,
+            initialName = nowy.name,
+            initialBrand = nowy.brand,
+            onDismiss = {
+                status = null
+                nowy.answer.complete(null)
+            },
+            onSave = { food ->
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        repos.foods.byId(repos.foods.insert(food))
+                    }
+                    status = null
+                    nowy.answer.complete(saved)
+                }
+            }
+        )
+    }
+    TopNotice(notice) { notice = null }
+}
+
+/**
+ * „Dodano do śniadania" - gdzie, bez tego, co. Nazwę produktu widać zaraz
+ * pod spodem, w posiłku, a długa nazwa z Open Food Facts nie mieściła się
+ * w jednej linijce potwierdzenia.
+ */
+private fun addedTo(meal: Meal): String = "Dodano do " + when (meal) {
+    Meal.BREAKFAST -> "śniadania"
+    Meal.SECOND_BREAKFAST -> "drugiego śniadania"
+    Meal.LUNCH -> "obiadu"
+    Meal.AFTERNOON -> "podwieczorku"
+    Meal.DINNER -> "kolacji"
+    Meal.SNACKS -> "przekąsek"
 }
 
 /**
@@ -511,6 +613,18 @@ private data class NewProduct(
     val meal: Meal
 )
 
+/**
+ * Produkt do wpisania ze skanu składnika dania. [answer] dostaje zapisany
+ * produkt albo null po Anuluj - na to czeka `scanIngredient`.
+ */
+private class NewIngredient(
+    val barcode: String,
+    val name: String?,
+    val brand: String?
+) {
+    val answer = kotlinx.coroutines.CompletableDeferred<Food?>()
+}
+
 // ---- Widok dnia ----------------------------------------------------------
 
 @Composable
@@ -519,9 +633,9 @@ private fun DayView(
     day: Long,
     filled: Set<Long>,
     status: String?,
-    goal: Pair<Phase, Double>?,
     onDay: (Long) -> Unit,
     onAdd: (Meal) -> Unit,
+    onMyMeals: () -> Unit,
     onEntry: (FoodLogEntry) -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
@@ -553,7 +667,6 @@ private fun DayView(
             item(key = "podsumowanie") {
                 Spacer(Modifier.height(10.dp))
                 SummaryCard(today)
-                if (goal != null && today?.target != null) GoalLine(goal.first, goal.second)
                 status?.let {
                     Text(
                         it,
@@ -578,28 +691,37 @@ private fun DayView(
                     )
                 }
             }
+            // Moje dania pod posiłkami, nie nad nimi: składanie dania to
+            // robota raz na tydzień, a dopisywanie do posiłku - kilka razy
+            // dziennie, więc pierwsze miejsce na ekranie należy do posiłków.
+            // Wcześniej do dań prowadziło tylko wejście w posiłek, przez
+            // co nowe danie trzeba było zaczynać od udawania, że coś się je.
+            item(key = "dania") {
+                Spacer(Modifier.height(6.dp))
+                AppCard(Modifier.padding(vertical = 5.dp), onClick = onMyMeals) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconBadge(Icons.Filled.RestaurantMenu, MaterialTheme.colorScheme.secondary)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text("Moje dania", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Złóż danie z produktów i dopisuj je jednym dotknięciem",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            Icons.Filled.ChevronRight, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             item(key = "dol") { Spacer(Modifier.height(16.dp)) }
         }
     }
-}
-
-/**
- * Z jakiego celu wziął się cel kalorii - i gdzie go zmienić.
- *
- * Sama liczba „2280" nie mówi, czy to deficyt, czy pomyłka. Ręcznie wpisany
- * cel wygrywa z fazą (`NutritionReview.resolveTarget`), ale takiego dziś
- * nie da się wpisać z ekranu, więc napis mówi zawsze prawdę.
- */
-@Composable
-private fun GoalLine(phase: Phase, ratePct: Double) {
-    Text(
-        "Cel: " + phaseShort(phase) +
-            (if (phase == Phase.MAINTAIN) "" else ", " + fmtPct(ratePct) + " % wagi na tydzień") +
-            " · zmienisz w Profilu → Cel",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
-    )
 }
 
 /** Poniedziałek tygodnia, w którym leży [day] (dni epoki). */
@@ -813,24 +935,6 @@ private fun SummaryCard(today: NutritionReview.Today?) {
                 }
             }
 
-            // Błonnik osobno, bo nie wchodzi do bilansu kalorii, a brak danych
-            // u części wpisów trzeba pokazać wprost - inaczej suma czytałaby
-            // się jak pełna. Przy pustym dniu linijki nie ma wcale: to szum
-            // w pierwszym miejscu, które widać rano.
-            today.fiberTargetG?.takeIf { !today.summary.isEmpty }?.let { cel ->
-                val b = eaten.fiberG
-                val brak = today.summary.missing.fiber
-                Text(
-                    buildString {
-                        append("Błonnik ")
-                        append(if (b == null) "brak danych" else "%.0f / %.0f g".format(b, cel))
-                        if (brak > 0 && b != null) append(" (bez danych: $brak ${wpisy(brak)})")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp)
-                )
-            }
         }
     }
 }
@@ -921,12 +1025,6 @@ private fun ProgressBar(fraction: Float, color: Color) {
                 .background(if (over) MaterialTheme.colorScheme.error else color)
         )
     }
-}
-
-private fun wpisy(n: Int): String = when {
-    n == 1 -> "wpis"
-    n % 10 in 2..4 && n % 100 !in 12..14 -> "wpisy"
-    else -> "wpisów"
 }
 
 // Bylo tu defaultMeal(): posilek zgadywany z godziny, pod przyciski

@@ -281,11 +281,10 @@ fun PlanLibraryScreen(
 
                 WizardStep.NAME, WizardStep.UNITS -> Column(Modifier.fillMaxSize()) {
                     StepColumn("Jak nazwiesz plan?", Modifier.weight(1f)) {
-                        OutlinedTextField(
+                        TextLine(
                             value = planName,
                             onValueChange = { planName = it },
                             placeholder = { Text("np. Mój FBW") },
-                            singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(

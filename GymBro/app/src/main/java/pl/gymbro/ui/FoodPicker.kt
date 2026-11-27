@@ -8,10 +8,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.Food
 import pl.gymbro.data.FoodLogEntry
+import pl.gymbro.data.FoodScope
 import pl.gymbro.data.FoodSource
 import pl.gymbro.data.Meal
 import pl.gymbro.data.Nutrients
@@ -98,7 +102,13 @@ internal fun FoodSearchView(
     onScan: () -> Unit,
     onQuickAdd: () -> Unit,
     onMyMeals: () -> Unit,
+    onNewDish: () -> Unit,
+    onNewProduct: () -> Unit,
     onBack: () -> Unit,
+    scope: FoodScope,
+    onScope: (FoodScope) -> Unit,
+    favorites: Set<Long>,
+    onFavorite: (Food) -> Unit,
     selected: Map<Long, Picked> = emptyMap(),
     onToggle: (Food) -> Unit = {},
     onAddSelected: () -> Unit = {},
@@ -106,11 +116,14 @@ internal fun FoodSearchView(
 ) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Food>>(emptyList()) }
-    var recent by remember { mutableStateOf<List<Food>>(emptyList()) }
+    var listed by remember { mutableStateOf<List<Food>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        recent = withContext(Dispatchers.IO) { repos.foods.recent(20) }
+    // Lista startowa filtra: ostatnio jedzone, dania albo ulubione.
+    LaunchedEffect(scope) {
+        listed = withContext(Dispatchers.IO) {
+            repos.foods.listed(scope, if (scope == FoodScope.ALL) 20 else 200)
+        }
     }
 
     // Odczekanie po ostatnim znaku, zamiast zapytania na każdą literę.
@@ -119,7 +132,7 @@ internal fun FoodSearchView(
     // sześć jest wyrzucane, a pierwsze - po literze „k" - jest najdroższe,
     // bo pasuje do wszystkiego. Korutyna jest tu anulowana przy każdej
     // zmianie tekstu, więc odliczanie zaczyna się od nowa samo.
-    LaunchedEffect(query) {
+    LaunchedEffect(query, scope) {
         if (query.isBlank()) {
             results = emptyList()
             searching = false
@@ -127,11 +140,11 @@ internal fun FoodSearchView(
         }
         searching = true
         delay(180)
-        results = withContext(Dispatchers.IO) { repos.foods.search(query, 40) }
+        results = withContext(Dispatchers.IO) { repos.foods.search(query, 40, scope) }
         searching = false
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+    Column(Modifier.fillMaxSize().aboveKeyboard().padding(horizontal = 14.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -149,27 +162,6 @@ internal fun FoodSearchView(
             }
         }
 
-        // Dwa wyjścia na WIERZCHU, nad polem szukania.
-        //
-        // Stały niżej, pod listą wyników, i wyglądało to porządnie - do
-        // momentu wejścia na ekran. Klawiatura podnosi się tu sama i zasłania
-        // dolne kilkaset pikseli, więc oba przyciski były niewidoczne przez
-        // cały czas, kiedy się ich potrzebuje. Zrzut z telefonu nie zostawiał
-        // tu wątpliwości: pod listą produktów zaczynała się od razu
-        // klawiatura.
-        //
-        // Produkt, którego nie ma w katalogu, jest najczęstszym powodem
-        // porzucenia dziennika - te przyciski nie mogą się chować ani za
-        // brakiem wyników, ani za klawiaturą.
-        Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ActionTile(Icons.Filled.RestaurantMenu, "Moje dania", Modifier.weight(1f), onClick = onMyMeals)
-            ActionTile(Icons.Filled.Edit, "Szybki wpis", Modifier.weight(1f), onClick = onQuickAdd)
-            ActionTile(Icons.Filled.QrCodeScanner, "Skanuj", Modifier.weight(1f), primary = true, onClick = onScan)
-        }
-
         // Kursor w polu od razu po wejściu.
         //
         // Zmierzone na telefonie: bez tego otwarcie szukania kosztuje dwa
@@ -180,77 +172,155 @@ internal fun FoodSearchView(
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-        OutlinedTextField(
+        TextLine(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Szukaj produktu") },
+            placeholder = {
+                Text(
+                    when (scope) {
+                        FoodScope.ALL -> "Szukaj produktu"
+                        FoodScope.RECIPES -> "Szukaj dania"
+                        FoodScope.FAVORITES -> "Szukaj w ulubionych"
+                    }
+                )
+            },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            singleLine = true,
+            // Skan jako mała ikona w polu szukania: to ten sam zamiar -
+            // znaleźć produkt - tylko kodem zamiast nazwą. Duży kafelek
+            // „Skanuj" nad polem zabierał miejsce liście.
+            trailingIcon = {
+                IconButton(onClick = onScan) {
+                    Icon(
+                        Icons.Filled.QrCodeScanner,
+                        contentDescription = "Skanuj kod kreskowy",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
             shape = RoundedCornerShape(12.dp),
+            sentences = false,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 12.dp, bottom = 8.dp)
                 .focusRequester(focus)
         )
 
+        // Trzy filtry pod polem: wpisane słowo zostaje przy zmianie filtra,
+        // więc „jogurt" sprawdza się w ulubionych jednym dotknięciem, bez
+        // pisania od nowa.
+        SegmentedTabs(
+            labels = FoodScope.entries.map { it.label },
+            selected = scope.ordinal,
+            onSelect = { onScope(FoodScope.entries[it]) }
+        )
+
         // Zaznaczone - nad listą, nie pod nią. Pod listą przycisk leżałby
         // pod klawiaturą, która tu podnosi się sama.
         if (selected.isNotEmpty()) {
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Wyczyść z lewej, Dodaj z prawej - główny przycisk pod
+                // kciukiem prawej ręki, tam gdzie stoją pola zaznaczania.
+                TextButton(onClick = onClearSelected) { Text("Wyczyść") }
                 Button(onClick = onAddSelected, modifier = Modifier.weight(1f)) {
                     Text(
                         "Dodaj " + plural(selected.size, "produkt", "produkty", "produktów") +
                             " · %.0f kcal".format(selected.values.sumOf { it.kcal })
                     )
                 }
-                TextButton(onClick = onClearSelected) { Text("Wyczyść") }
             }
         }
 
         val pusto = query.isBlank()
-        val lista = if (pusto) recent else results
+        // Zdjęta gwiazdka znika z listy ulubionych od razu, bez ponownego
+        // wczytania - inaczej wyglądałoby, że dotknięcie nie zadziałało.
+        val lista = (if (pusto) listed else results)
+            .let { l -> if (scope == FoodScope.FAVORITES) l.filter { it.id in favorites } else l }
 
         Text(
             when {
-                pusto && recent.isEmpty() -> "Zacznij pisać, żeby znaleźć produkt."
-                pusto -> "OSTATNIO JEDZONE"
-                searching -> "Szukam…"
-                lista.isEmpty() -> "Nic nie znaleziono."
-                else -> "WYNIKI"
+                searching && !pusto -> "Szukam…"
+                !pusto && lista.isEmpty() -> "Nic nie znaleziono."
+                !pusto -> "WYNIKI"
+                scope == FoodScope.ALL && lista.isEmpty() -> "Zacznij pisać, żeby znaleźć produkt."
+                scope == FoodScope.ALL -> "OSTATNIO JEDZONE"
+                scope == FoodScope.RECIPES && lista.isEmpty() ->
+                    "Nie masz jeszcze własnych dań. Złóż jedno z produktów, a potem dopisuj je jednym dotknięciem."
+                scope == FoodScope.RECIPES -> "MOJE DANIA"
+                lista.isEmpty() ->
+                    "Nic tu jeszcze nie ma. Dotknij gwiazdki przy produkcie albo daniu, żeby je tu mieć."
+                else -> "ULUBIONE"
             },
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 2.dp, top = 4.dp, bottom = 6.dp)
+            modifier = Modifier.padding(start = 2.dp, top = 10.dp, bottom = 6.dp)
         )
+
+        // Przy daniach wejście do poprawiania zapisanych. Dotknięcie dania na
+        // liście dopisuje je do posiłku, tak samo jak produkt - poprawianie
+        // to inna czynność i ma osobne wejście. Nowe danie jest na dole.
+        if (scope == FoodScope.RECIPES) {
+            OutlinedButton(
+                onClick = onMyMeals,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+            ) { Text("Popraw zapisane dania") }
+        }
 
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             itemsIndexed(lista, key = { _, it -> "produkt-${it.id}" }) { i, food ->
                 FoodRow(
                     food = food,
                     picked = selected[food.id],
+                    favorite = food.id in favorites,
                     first = i == 0,
                     onClick = { onPick(food) },
-                    onToggle = { onToggle(food) }
+                    onToggle = { onToggle(food) },
+                    onFavorite = { onFavorite(food) }
                 )
             }
         }
 
+        // Trzy wyjścia na dole, dla tego, czego nie ma na liście.
+        //
+        // Na dole, ale nad klawiaturą: kolumna ma [aboveKeyboard], więc rząd jedzie
+        // w górę razem z klawiaturą. Kiedyś stały pod listą bez tego i były
+        // niewidoczne przez cały czas, kiedy się ich potrzebowało - stąd
+        // przeprowadzka nad pole szukania, a teraz powrót na dół, już z
+        // podniesieniem. Produkt, którego nie ma w katalogu, jest najczęstszym
+        // powodem porzucenia dziennika: te przyciski nie mogą się chować.
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            BottomAction("Nowy\nprodukt", Modifier.weight(1f), onNewProduct)
+            BottomAction("Nowe\ndanie", Modifier.weight(1f), onNewDish)
+            BottomAction("Szybki\nwpis", Modifier.weight(1f), onQuickAdd)
+        }
     }
 }
 
 /**
- * Wiersz produktu: dotknięcie otwiera porcje, pole z prawej zaznacza.
+ * Wiersz produktu: dotknięcie otwiera porcje, gwiazdka dodaje do ulubionych,
+ * pole z prawej zaznacza.
  *
  * Zaznaczony pokazuje ilość, z jaką pójdzie do dziennika - bez tego
- * dodawało się "coś" i dopiero w dzienniku było widać, ile.
+ * dodawało się "coś" i dopiero w dzienniku było widać, ile. Kalorie na
+ * 100 g zeszły pod nazwę, żeby gwiazdka nie ścisnęła nazwy do dwóch słów.
  */
 @Composable
-private fun FoodRow(food: Food, picked: Picked?, first: Boolean, onClick: () -> Unit, onToggle: () -> Unit) {
+private fun FoodRow(
+    food: Food,
+    picked: Picked?,
+    favorite: Boolean,
+    first: Boolean,
+    onClick: () -> Unit,
+    onToggle: () -> Unit,
+    onFavorite: () -> Unit
+) {
     if (!first) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(
         Modifier
@@ -262,7 +332,6 @@ private fun FoodRow(food: Food, picked: Picked?, first: Boolean, onClick: () -> 
             )
             .clickable(onClick = onClick)
             .padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
@@ -276,6 +345,7 @@ private fun FoodRow(food: Food, picked: Picked?, first: Boolean, onClick: () -> 
             } else {
                 Text(
                     buildString {
+                        append("%.0f kcal/100 g · ".format(food.per100.kcal))
                         food.brand?.takeIf { it.isNotBlank() }?.let { append("$it · ") }
                         append(sourceLabel(food.source))
                     },
@@ -284,51 +354,54 @@ private fun FoodRow(food: Food, picked: Picked?, first: Boolean, onClick: () -> 
                 )
             }
         }
-        Text(
-            "%.0f kcal/100 g".format(food.per100.kcal),
-            style = MaterialTheme.typography.bodySmall
-        )
+        FavoriteButton(favorite, onFavorite)
         Checkbox(checked = picked != null, onCheckedChange = { onToggle() })
     }
 }
 
+/** Gwiazdka ulubionych - ta sama w wierszu listy i w oknie porcji. */
+@Composable
+internal fun FavoriteButton(on: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            if (on) Icons.Filled.Star else Icons.Outlined.StarBorder,
+            contentDescription = if (on) "Usuń z ulubionych" else "Dodaj do ulubionych",
+            tint = if (on) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
 /**
- * Kafelek wyjścia z szukania: skan, moje dania, same kalorie.
- * Ikona nad napisem - trzy przyciski z samym tekstem wyglądały jak jeden
- * pasek i nie było widać, który jest główny.
+ * Przycisk dolnego rzędu szukania: plus w kółku i dwa krótkie słowa.
+ *
+ * Trzy takie same, bez wyróżnionego - żaden nie jest drogą główną, główną
+ * jest lista nad nimi. Napis w dwóch wierszach, bo „Nowy produkt" w jednym
+ * nie mieści się w trzeciej części wąskiego ekranu przy dużej czcionce.
  */
 @Composable
-private fun ActionTile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    modifier: Modifier,
-    primary: Boolean = false,
-    onClick: () -> Unit
-) {
-    Column(
+private fun BottomAction(label: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(
         modifier
-            .height(72.dp)
+            .height(56.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (primary) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surface
-            )
-            .then(
-                if (primary) Modifier
-                else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-            )
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
-        val fg = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
-        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(24.dp))
+        Icon(
+            Icons.Filled.AddCircle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(26.dp)
+        )
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = 4.dp)
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            modifier = Modifier.padding(start = 6.dp)
         )
     }
 }
@@ -336,7 +409,7 @@ private fun ActionTile(
 private fun sourceLabel(source: FoodSource): String = when (source) {
     FoodSource.SEED -> "produkt podstawowy"
     FoodSource.OWN -> "mój produkt"
-    FoodSource.RECIPE -> "przepis"
+    FoodSource.RECIPE -> "moje danie"
     FoodSource.SHOP -> "tabela sklepu"
     FoodSource.OFF -> "Open Food Facts"
 }
@@ -447,7 +520,10 @@ internal fun PortionDialog(
     /** Ilość już wybrana - przy zmianie ilości zaznaczonego produktu. */
     startGrams: Double? = null,
     /** Napis na przycisku, gdy okno nie dodaje, tylko ustawia ilość. */
-    confirmLabel: String? = null
+    confirmLabel: String? = null,
+    /** Gwiazdka przy nazwie; null - bez gwiazdki. */
+    favorite: Boolean? = null,
+    onFavorite: () -> Unit = {}
 ) {
     val units = remember(food.id) { amountUnits(food) }
 
@@ -480,7 +556,12 @@ internal fun PortionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(food.name) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(food.name, modifier = Modifier.weight(1f))
+                if (favorite != null) FavoriteButton(favorite, onFavorite)
+            }
+        },
         text = {
             Column {
                 Text(
@@ -559,11 +640,10 @@ internal fun QuickAddDialog(
         title = { Text("Szybki wpis") },
         text = {
             Column {
-                OutlinedTextField(
+                TextLine(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Co to było") },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -775,18 +855,16 @@ internal fun OwnProductDialog(
                     )
                 }
 
-                OutlinedTextField(
+                TextLine(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Nazwa") },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                TextLine(
                     value = brand,
                     onValueChange = { brand = it },
                     label = { Text("Marka (opcjonalnie)") },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                 )
 

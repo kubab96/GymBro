@@ -46,8 +46,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
          * 30 - surowe opory z wagi (bia_value), sklad ciala liczony w aplikacji
          * 31 - serie ogolnego treningu silowego nagranego telefonem (phone_set)
          * 32 - treningi z zegarka usuniete z historii (hidden_session)
+         * 33 - ulubione produkty i dania (food_favorite)
          */
-        const val VERSION = 32
+        const val VERSION = 33
 
         /**
          * Stan aplikacji - pary klucz-wartosc, ktore nie naleza do zadnej
@@ -196,6 +197,24 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
             CREATE TABLE hidden_session (
                 external_id TEXT    PRIMARY KEY,
                 hidden_at   INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        /**
+         * Ulubione produkty i dania - trzeci filtr przy dodawaniu do posiłku.
+         *
+         * Osobna tabela, nie kolumna w `food`: wiersz katalogu przepisuje się
+         * przy każdym skanie z Open Food Facts i przy każdym zapisie dania
+         * (`upsertFromSource`, `RecipeRepository.save`), a gwiazdka jest
+         * decyzją użytkownika i nie może zniknąć dlatego, że ktoś poprawił
+         * etykietę. Kaskada: usunięty produkt zabiera swoją gwiazdkę.
+         */
+        private val V33_STATEMENTS = listOf(
+            """
+            CREATE TABLE food_favorite (
+                food_id  INTEGER PRIMARY KEY REFERENCES food(id) ON DELETE CASCADE,
+                added_at INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -775,6 +794,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         V30_STATEMENTS.forEach { db.execSQL(it) }
         V31_STATEMENTS.forEach { db.execSQL(it) }
         V32_STATEMENTS.forEach { db.execSQL(it) }
+        V33_STATEMENTS.forEach { db.execSQL(it) }
 
         Seed.populate(db)
         FoodSeed.populate(db)
@@ -966,6 +986,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
 
         if (oldVersion < 32) {
             V32_STATEMENTS.forEach { db.execSQL(it) }
+        }
+
+        if (oldVersion < 33) {
+            V33_STATEMENTS.forEach { db.execSQL(it) }
         }
     }
 }

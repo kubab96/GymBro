@@ -313,6 +313,18 @@ Tak samo jak `DailyMetric.day`. Nie znacznik czasu, bo "co zjadłem we wtorek"
 nie ma nic wspólnego ze strefami czasowymi, a porównywanie znaczników wymagało
 by za każdym razem liczenia granic doby.
 
+### Trzy filtry: wszystkie, moje dania, ulubione
+
+Konwencja, nie wynik pomiaru. Dodając do posiłku wybiera się z całego
+katalogu (pusta lista startowa to ostatnio jedzone), z własnych dań albo
+z produktów i dań oznaczonych gwiazdką. Filtr jest jednym warunkiem więcej
+w tym samym zapytaniu, więc kolejność wyników - z hierarchią źródeł - nie
+zależy od filtra. Wpisane słowo zostaje przy zmianie filtra.
+
+Gwiazdka leży w osobnej tabeli (`food_favorite`), bo wiersz katalogu
+przepisuje się przy odświeżeniu z Open Food Facts i przy zapisie dania.
+Usunięty produkt zabiera gwiazdkę kaskadą.
+
 ---
 
 ## 8. Czego ten algorytm nie wie

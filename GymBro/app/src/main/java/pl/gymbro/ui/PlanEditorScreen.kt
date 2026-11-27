@@ -576,10 +576,9 @@ private fun TextPrompt(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
+            TextLine(
                 value = text,
                 onValueChange = { text = it },
-                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         },

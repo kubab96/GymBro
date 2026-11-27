@@ -19,6 +19,17 @@ import pl.gymbro.nutrition.Tdee
 
 // ---- Katalog produktów ---------------------------------------------------
 
+/**
+ * Część katalogu, z której wybierasz: trzy filtry przy dodawaniu do posiłku.
+ * Dania to wiersze ze źródłem `RECIPE`, ulubione - wiersze z gwiazdką
+ * w `food_favorite`.
+ */
+enum class FoodScope(val label: String) {
+    ALL("Wszystkie"),
+    RECIPES("Moje dania"),
+    FAVORITES("Ulubione")
+}
+
 class FoodRepository(context: Context) {
     private val db = Db.get(context)
 
@@ -139,13 +150,16 @@ class FoodRepository(context: Context) {
      * Porcji tu nie dociągamy - przy liście wyników byłoby to trzydzieści
      * dodatkowych zapytań na każde wpisane słowo.
      */
-    fun search(query: String, limit: Int = 30): List<Food> {
+    fun search(query: String, limit: Int = 30, scope: FoodScope = FoodScope.ALL): List<Food> {
         val words = searchWords(query)
         if (words.isEmpty()) return emptyList()
 
         // Każde słowo musi wystąpić, w dowolnym miejscu i w dowolnej
-        // kolejności - patrz [searchWords].
-        val warunek = words.joinToString(" AND ") { "name_key LIKE ?" }
+        // kolejności - patrz [searchWords]. Filtr to jeden warunek więcej,
+        // nie osobne zapytanie: kolejność wyników ma być ta sama we
+        // wszystkich trzech, inaczej ten sam jogurt stałby raz pierwszy,
+        // a raz piąty.
+        val warunek = words.joinToString(" AND ") { "name_key LIKE ?" } + scopeSql(scope)
 
         // Słowo stojące na początku nazwy albo na początku któregoś z jej
         // wyrazów liczy się lepiej niż trafienie w środku wyrazu. Dzięki
@@ -204,6 +218,58 @@ class FoodRepository(context: Context) {
             """.trimIndent(),
             arrayOf(limit.toString())
         ).mapAll(::from)
+
+    private fun scopeSql(scope: FoodScope): String = when (scope) {
+        FoodScope.ALL -> ""
+        FoodScope.RECIPES -> " AND source = 'RECIPE'"
+        FoodScope.FAVORITES -> " AND id IN (SELECT food_id FROM food_favorite)"
+    }
+
+    /**
+     * Lista filtra, zanim cokolwiek wpisano.
+     *
+     * Dania po nazwie, bo jest ich kilkanaście i szuka się ich wzrokiem;
+     * ulubione od ostatnio dodanego, bo świeża gwiazdka to zwykle produkt,
+     * po który zaraz się sięgnie. Dla wszystkich produktów listą startową
+     * jest [recent] - tu go nie ma.
+     */
+    fun listed(scope: FoodScope, limit: Int = 200): List<Food> = when (scope) {
+        FoodScope.ALL -> recent(limit)
+        FoodScope.RECIPES -> db.readableDatabase.rawQuery(
+            "SELECT * FROM food WHERE source = 'RECIPE' ORDER BY name_key LIMIT ?",
+            arrayOf(limit.toString())
+        ).mapAll(::from)
+        FoodScope.FAVORITES -> db.readableDatabase.rawQuery(
+            """
+            SELECT f.* FROM food f
+            JOIN food_favorite ff ON ff.food_id = f.id
+            ORDER BY ff.added_at DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.toString())
+        ).mapAll(::from)
+    }
+
+    /** Identyfikatory ulubionych - kilkadziesiąt liczb, więc całość naraz. */
+    fun favoriteIds(): Set<Long> =
+        db.readableDatabase.rawQuery("SELECT food_id FROM food_favorite", null)
+            .mapAll { it.long("food_id") }
+            .toSet()
+
+    fun setFavorite(foodId: Long, on: Boolean) {
+        if (on) {
+            db.writable.insertWithOnConflict(
+                "food_favorite", null,
+                ContentValues().apply {
+                    put("food_id", foodId)
+                    put("added_at", System.currentTimeMillis())
+                },
+                android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE
+            )
+        } else {
+            db.writable.delete("food_favorite", "food_id = ?", arrayOf(foodId.toString()))
+        }
+    }
 
     /**
      * Ile tego wzięto ostatnim razem.

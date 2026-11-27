@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,9 +23,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -222,4 +230,139 @@ internal fun SettingsRow(
             )
         }
     }
+}
+
+/**
+ * Jednoliniowe pole na tekst, w którym **uchwyt kursora dosięga całego tekstu**.
+ *
+ * Zwykłe `OutlinedTextField` stoi na starym polu tekstowym Compose: tekst
+ * dłuższy niż pole dało się przesunąć palcem, ale uchwyt kursora (kropla
+ * pod tekstem) zatrzymywał się na krawędzi pola i ukrytej końcówki nie
+ * dosięgał - żeby poprawić literówkę na końcu długiej nazwy, trzeba było
+ * kasować od tyłu. Tutaj pod spodem jest nowe pole (`BasicTextField`
+ * ze stanem `TextFieldState`), które przy ciągnięciu uchwytu za krawędź
+ * przewija tekst za nim. Wygląd ten sam co `OutlinedTextField`, bo ramkę,
+ * etykietę i ikony rysuje `OutlinedTextFieldDefaults.DecorationBox`.
+ *
+ * Najpierw była tu próba z zawijaniem tekstu do drugiej linii - odrzucona:
+ * pole ma zostać jedną linią, a przesuwanie w nim ma działać.
+ *
+ * Tylko na tekst. Pola liczb zostają przy `OutlinedTextField`: liczba nie
+ * bywa dłuższa niż pole.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun TextLine(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    shape: Shape? = null,
+    /** Wielka litera na początku - w nazwach tak, w szukaniu nie. */
+    sentences: Boolean = true
+) {
+    val state = androidx.compose.foundation.text.input.rememberTextFieldState(value)
+    val currentOnChange by androidx.compose.runtime.rememberUpdatedState(onValueChange)
+
+    // Dwie strony tej samej wartości. Zmiana z zewnątrz (krzyżyk czyszczący,
+    // podstawiona nazwa) idzie do pola; wpisane w polu - do właściciela.
+    //
+    // Za zmianę z zewnątrz uchodzi tylko wartość inna niż ostatnio wysłana
+    // z pola. Porównanie z bieżącym tekstem pola gubiło litery przy szybkim
+    // pisaniu: zanim wróciła wartość po literze „a", w polu stało już „ab",
+    // więc „a" wyglądało na zmianę z zewnątrz i nadpisywało „b" (zmierzone
+    // na telefonie - „bez laktozy" wpisane szybko zostawało „bezlaktoy").
+    val wyslane = androidx.compose.runtime.remember { arrayOf(value) }
+    androidx.compose.runtime.LaunchedEffect(value) {
+        if (value != wyslane[0]) {
+            wyslane[0] = value
+            state.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.text.toString() }.collect {
+            if (it != wyslane[0]) {
+                wyslane[0] = it
+                currentOnChange(it)
+            }
+        }
+    }
+
+    val interaction = androidx.compose.runtime.remember {
+        androidx.compose.foundation.interaction.MutableInteractionSource()
+    }
+    val colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors()
+    val ksztalt = shape ?: androidx.compose.material3.OutlinedTextFieldDefaults.shape
+    val text = state.text.toString()
+
+    androidx.compose.foundation.text.BasicTextField(
+        state = state,
+        modifier = modifier
+            // Miejsce na etykietę wystającą nad ramkę - tyle samo, ile
+            // zostawia OutlinedTextField.
+            .then(if (label != null) Modifier.padding(top = 8.dp) else Modifier)
+            .defaultMinSize(minWidth = 280.dp, minHeight = 56.dp),
+        lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+        textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+            color = MaterialTheme.colorScheme.onSurface
+        ),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            capitalization = if (sentences) androidx.compose.ui.text.input.KeyboardCapitalization.Sentences
+                else androidx.compose.ui.text.input.KeyboardCapitalization.None,
+            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+        ),
+        interactionSource = interaction,
+        decorator = { inner ->
+            androidx.compose.material3.OutlinedTextFieldDefaults.DecorationBox(
+                value = text,
+                innerTextField = inner,
+                enabled = true,
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+                interactionSource = interaction,
+                label = label,
+                placeholder = placeholder,
+                leadingIcon = leadingIcon,
+                trailingIcon = trailingIcon,
+                colors = colors,
+                container = {
+                    androidx.compose.material3.OutlinedTextFieldDefaults.Container(
+                        enabled = true,
+                        isError = false,
+                        interactionSource = interaction,
+                        colors = colors,
+                        shape = ksztalt
+                    )
+                }
+            )
+        }
+    )
+}
+
+
+/**
+ * Odstęp od klawiatury liczony od dołu **tego** widoku, nie od dołu okna.
+ *
+ * Zwykłe `imePadding()` dokłada całą wysokość klawiatury, a ekran w zakładce
+ * kończy się nad paskiem zakładek i paskiem systemowym. Pod szukaniem
+ * w Kaloriach zostawał przez to pusty pas wysoki na kilkaset pikseli między
+ * przyciskami a klawiaturą, a lista traciła połowę miejsca (zrzut
+ * z telefonu). Tu odejmujemy to, co i tak leży pod widokiem.
+ */
+@Composable
+internal fun Modifier.aboveKeyboard(): Modifier {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val ime = WindowInsets.ime.getBottom(density)
+    val root = androidx.compose.ui.platform.LocalView.current.rootView
+    var pod by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    return this
+        // Pomiar przed odstępem: granice widoku bez dołożonego dołu.
+        .onGloballyPositioned { c ->
+            pod = (root.height - c.boundsInWindow().bottom).toInt().coerceAtLeast(0)
+        }
+        .padding(bottom = with(density) { (ime - pod).coerceAtLeast(0).toDp() })
 }

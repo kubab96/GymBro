@@ -757,11 +757,10 @@ internal fun NewUnitFlow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FieldLabel("Nazwa")
-                OutlinedTextField(
+                TextLine(
                     value = name,
                     onValueChange = { name = it },
                     placeholder = { Text("np. A, Push, Nogi") },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(18.dp))

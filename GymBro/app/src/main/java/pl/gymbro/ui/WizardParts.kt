@@ -240,11 +240,11 @@ internal fun <T> ChipRow(
 /** Pole szukania z krzyżykiem - wyczyszczenie z klawiatury to kilka dotknięć. */
 @Composable
 internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String) {
-    androidx.compose.material3.OutlinedTextField(
+    TextLine(
         value = value,
         onValueChange = onChange,
         placeholder = { Text(placeholder) },
-        singleLine = true,
+        sentences = false,
         trailingIcon = if (value.isNotEmpty()) {
             { TextButton(onClick = { onChange("") }) { Text("✕") } }
         } else null,

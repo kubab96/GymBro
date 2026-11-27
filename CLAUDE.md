@@ -184,6 +184,34 @@ wpisanie dania do dziennika jest tym samym, co wpisanie jogurtu, i nie ma
 drugiej ścieżki do utrzymania. „Danie" to celowo inne słowo niż „posiłek" -
 posiłek to pora dnia (Śniadanie, Obiad), danie to złożony produkt.
 
+**Dodawanie do posiłku ma trzy filtry: Wszystkie, Moje dania, Ulubione**
+(`data.FoodScope`, jeden warunek SQL w `FoodRepository.search`, więc
+kolejność wyników jest wszędzie ta sama). Ulubione leżą w osobnej tabeli
+`food_favorite`, nie w kolumnie `food` - wiersz katalogu przepisuje się przy
+każdym skanie i zapisie dania, a gwiazdka ma to przeżyć. Do dań prowadzi też
+karta pod posiłkami na głównym ekranie Kalorii. Kod ze skanu, którego nie ma
+nigdzie, otwiera formularz nowego produktu także przy składniku dania
+(`scanIngredient` czeka na niego przez `CompletableDeferred`).
+
+**Potwierdzenia w Kaloriach to karta u góry, która znika sama** (`ui/Notice.kt`,
+`TopNotice`, kreska odliczania, około 2 s): „Dodano do śniadania", „Wpis
+poprawiony", „Danie zapisane" - mówią, że się udało i gdzie, bez nazwy
+produktu. `status` pod podsumowaniem dnia został tylko na komunikaty
+w trakcie pracy (szukanie w Open Food Facts, brak zasięgu).
+
+**Pola na tekst to `TextLine` ze `Style.kt`**: jedna linia na nowym polu
+Compose (`BasicTextField` z `TextFieldState`) w ramce `OutlinedTextField`.
+W starym polu uchwyt kursora stawał na krawędzi i nie dosięgał ukrytego końca
+długiej nazwy; nowe przewija tekst za uchwytem. Zawijanie do drugiej linii
+było próbą i zostało odrzucone - pole ma być jedną linią. Pola liczb zostają
+przy `OutlinedTextField`.
+
+**Szukanie przy posiłku**: skan to ikona w polu szukania, a na dole, nad
+klawiaturą, stoją Nowy produkt (skan albo ręczny wpis), Nowe danie i Szybki
+wpis. Nad klawiaturą trzyma je `aboveKeyboard()` ze `Style.kt`, nie
+`imePadding()` - ten drugi liczy od dołu okna i zostawiał pusty pas wysokości
+paska zakładek.
+
 **Wydatek liczy się z bilansu energii**, nie z wzoru, gdy tylko jest z czego:
 regresja liniowa po ważeniach z 56 dni, mieszana z oszacowaniem ze wzoru
 odwrotnie proporcjonalnie do wariancji. Ważenie raz w tygodniu wyklucza
@@ -192,7 +220,7 @@ odwrotnie proporcjonalnie do wariancji. Ważenie raz w tygodniu wyklucza
 
 **Cel kalorii liczy się z fazy i tempa w Profilu → Cel** (schudnąć /
 utrzymać wagę / przybrać na wadze, trzy progi tempa z `Targets.ratePresets`),
-nie z zakładki Kalorie - ta pokazuje tylko napis, skąd wziął się cel. Jedno
+nie z zakładki Kalorie - ta celu nie pokazuje ani nie zmienia. Jedno
 miejsce zmiany, bo Profil pracuje na szkicu i drugi zapis tej samej kolumny
 z Kalorii cofałby się przy jego Zapisz.
 
@@ -203,9 +231,9 @@ jest niewidoczny dokładnie wtedy, gdy się go potrzebuje.
 
 ### Baza
 
-`data/Schema.kt`, `SQLiteOpenHelper`, schemat w wersji 32. Bez Room celowo: Room wymaga KSP, czyli kolejnej wtyczki Gradle z własną macierzą zgodności.
+`data/Schema.kt`, `SQLiteOpenHelper`, schemat w wersji 33. Bez Room celowo: Room wymaga KSP, czyli kolejnej wtyczki Gradle z własną macierzą zgodności.
 
-Każda zmiana schematu podbija `VERSION`, dopisuje `Vn_STATEMENTS` i gałąź w `onUpgrade`. **Nigdy nie kasujemy tabel z danymi użytkownika.** Dwadzieścia pięć tabel; `session` / `set_entry` / `plan_item` to rdzeń treningu, `food` / `food_log` / `food_portion` to rdzeń dziennika jedzenia.
+Każda zmiana schematu podbija `VERSION`, dopisuje `Vn_STATEMENTS` i gałąź w `onUpgrade`. **Nigdy nie kasujemy tabel z danymi użytkownika.** Dwadzieścia sześć tabel; `session` / `set_entry` / `plan_item` to rdzeń treningu, `food` / `food_log` / `food_portion` to rdzeń dziennika jedzenia.
 
 **`onCreate` i `onUpgrade` to dwie drogi do tej samej bazy i nic poza `GymBro/tools/schemat.sh` nie pilnuje, żeby kończyły się w tym samym miejscu.** Skrypt składa świeżą bazę z SQL-a wyciągniętego z `Schema.kt` i porównuje ją z kopią z telefonu - kolumny, typy, klucze, indeksy. Puszczaj go po każdej zmianie schematu, na kopii ściągniętej już po migracji: `GymBro/tools/schemat.sh GymBro/kopie/<plik>.db`. Nową listę `Vn_STATEMENTS` wołaną z `onCreate` trzeba dopisać do `LISTY` w skrypcie. Testu jednostkowego na to nie ma, bo `SQLiteOpenHelper` wymaga Androida.
 
