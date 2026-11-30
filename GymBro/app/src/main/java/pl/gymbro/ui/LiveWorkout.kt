@@ -253,7 +253,11 @@ internal fun ColumnScope.ActiveSession(
     // jeszcze pod palcem i drugie naciśnięcie dopisywało serię ponad plan
     // do ćwiczenia, które przed chwilą się skończyło.
     var leaving by remember { mutableStateOf<Long?>(null) }
-    val pager = rememberPagerState(initialPage = activeIndex.coerceIn(0, states.lastIndex)) { states.size }
+    // Skończone ćwiczenie, na którym naciśnięto "Zrób dodatkową serię".
+    // Zjeżdża się z niego - ustawienie gaśnie, żeby po powrocie nie czekał
+    // gotowy zapis.
+    var extraFor by remember { mutableStateOf<Long?>(null) }
+    val pager =rememberPagerState(initialPage = activeIndex.coerceIn(0, states.lastIndex)) { states.size }
     // Dwie drogi w jedną stronę: ekran idzie za aktywnym ćwiczeniem (po
     // domknięciu przeskakuje na następne), a przesunięcie palcem ustawia
     // aktywne. Porównanie przed każdym ruchem nie daje im się zapętlić.
@@ -280,6 +284,7 @@ internal fun ColumnScope.ActiveSession(
     }
     LaunchedEffect(pager.settledPage) {
         if (pager.settledPage != activeIndex) onSelect(pager.settledPage)
+        if (extraFor != null && states.getOrNull(pager.settledPage)?.item?.id != extraFor) extraFor = null
     }
     val scope = rememberCoroutineScope()
     val goTo: (Int) -> Unit = { i ->
@@ -364,30 +369,35 @@ internal fun ColumnScope.ActiveSession(
                     position = "ĆWICZENIE ${page + 1} Z ${states.size}",
                     inventory = inventory,
                     // Czas serii tylko na bieżącym ćwiczeniu i tylko poza przerwą -
-                    // w przerwie liczy panel na dole.
-                    clock = if (page == pager.currentPage && !resting && !states[page].complete) {
+                    // w przerwie liczy panel na dole. Na skończonym ćwiczeniu
+                    // dopiero po "Zrób dodatkową serię".
+                    clock = if (page == pager.currentPage && !resting &&
+                        (!states[page].complete || extraFor == states[page].item.id)
+                    ) {
                         { SetClock(setStartedAt, session.pausedAt) }
                     } else null,
                     // Zapas pod panelem, żeby Zapisz dało się przewinąć nad niego.
                     bottomPad = if (panelShown) 190.dp else 24.dp,
                     locked = leaving == states[page].item.id,
-                    // Dokąd prowadzi "Dalej" ze skończonego ćwiczenia - ta sama
-                    // reguła, której ekran używa po ostatniej serii.
-                    nextName = LiveSession.follow(states.map { it.complete }, page, page, false)
-                        .takeIf { it != page && !states[it].complete }
-                        ?.let { states[it].item.exerciseName },
-                    onGoNext = {
-                        val t = LiveSession.follow(states.map { it.complete }, page, page, false)
-                        if (t != page) goTo(t)
-                    },
-                    onSummary = {
-                        dismissedSummary = false
-                        requestedFinish = true
+                    extra = extraFor == states[page].item.id,
+                    onStartExtra = {
+                        guarded {
+                            // Dodatkowa seria zaczyna się teraz - także w środku
+                            // przerwy, tak jak Pomiń.
+                            extraFor = states[page].item.id
+                            restEndsAt = null
+                            rirItemId = null
+                            setStartedAt = System.currentTimeMillis()
+                        }
                     },
                     onSave = { w, r ->
                         guarded {
                             val st = states[page]
                             if (leaving == st.item.id) return@guarded
+                            // Po zapisie dodatkowej serii znów pytamy, czy
+                            // robisz kolejną - bez tego każda następna szła
+                            // jednym dotknięciem, jak przed tą zmianą.
+                            extraFor = null
                             // Ta seria domyka ćwiczenie, a jest jeszcze inne do zrobienia -
                             // blokada od razu, zanim baza zdąży odpowiedzieć.
                             val closes = !st.complete && st.doneSets.size + 1 >= st.item.sets
@@ -413,11 +423,13 @@ internal fun ColumnScope.ActiveSession(
             }
         }
 
+        // Na górze, jak potwierdzenia w Kaloriach: na dole wchodziło w miejsce
+        // panelu przerwy i przycisku, na które patrzy się po serii.
         val done = justCompleted
         DoneOverlay(
             exerciseName = done?.first,
             next = done?.second,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp)
         )
 
         // Panel przerwy leży na ekranie, a nie w układzie: wchodząc w układ
@@ -444,6 +456,10 @@ internal fun ColumnScope.ActiveSession(
                 onSkipRest = {
                     guarded {
                         restEndsAt = null
+                        // Pomiń znaczy "robię następną serię" - pytanie o zapas
+                        // poprzedniej zostawało samo na dole i trzeba je było
+                        // zamykać drugim Pomiń.
+                        rirItemId = null
                         setStartedAt = System.currentTimeMillis()
                     }
                 },
@@ -581,9 +597,8 @@ private fun ExercisePage(
     inventory: Inventory,
     bottomPad: androidx.compose.ui.unit.Dp,
     locked: Boolean,
-    nextName: String?,
-    onGoNext: () -> Unit,
-    onSummary: () -> Unit,
+    extra: Boolean,
+    onStartExtra: () -> Unit,
     onSave: (Double, Int) -> Unit,
     onDeleteSet: (Long) -> Unit,
     onUpdateSet: (Long, Double, Int, Int?) -> Unit
@@ -705,26 +720,19 @@ private fun ExercisePage(
 
         Spacer(Modifier.height(14.dp))
 
-        // Ćwiczenie z kompletem serii: główny przycisk prowadzi dalej, a seria
-        // ponad plan to osobna, mniejsza decyzja. "Zapisz serię" na skończonym
-        // ćwiczeniu dopisywało serie bez końca - na ostatnim ćwiczeniu i po
-        // powrocie z podsumowania nie było dokąd przejść, więc nic go nie blokowało.
-        if (state.complete && !locked) {
-            Button(
-                onClick = { if (nextName != null) onGoNext() else onSummary() },
+        // Ćwiczenie z kompletem serii nie ma "Zapisz serię" od razu: dopisywało
+        // serie bez końca - na ostatnim ćwiczeniu i po powrocie z podsumowania
+        // nie było dokąd przejść, więc nic go nie blokowało. Seria ponad plan
+        // to osobna decyzja: "Zrób dodatkową serię" rusza czas serii i dopiero
+        // wtedy pojawia się zapis. Przycisku "Dalej" tu nie ma - przejście jest
+        // u góry, przy nazwach ćwiczeń, a tutaj dublowało je większym napisem.
+        if (state.complete && !locked && !extra) {
+            OutlinedButton(
+                onClick = onStartExtra,
                 modifier = Modifier.fillMaxWidth().height(58.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text(
-                    if (nextName != null) "Dalej: $nextName" else "Podsumowanie",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            TextButton(onClick = { onSave(weight, reps) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Dodaj serię ponad plan")
+                Text("Zrób dodatkową serię", fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
         } else Button(
             onClick = { if (!locked) onSave(weight, reps) },
@@ -1355,8 +1363,8 @@ private fun DoneOverlay(exerciseName: String?, next: String?, modifier: Modifier
     AnimatedVisibility(
         visible = exerciseName != null,
         modifier = modifier,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut()
+        enter = slideInVertically { -it } + fadeIn(),
+        exit = slideOutVertically { -it } + fadeOut()
     ) {
         AppCard(accent = MaterialTheme.colorScheme.secondary) {
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
