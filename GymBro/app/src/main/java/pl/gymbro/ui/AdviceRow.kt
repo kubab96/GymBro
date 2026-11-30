@@ -189,7 +189,7 @@ fun adviceChange(item: PlanItem, advice: StoredAdvice): Pair<String, String>? = 
         (fmtKg(item.targetKg) + " kg" + (reps?.let { " · ${item.repsFrom}-${item.repsTo}" } ?: "")) to
             (fmtKg(advice.weightKg ?: 0.0) + " kg" + (reps?.let { " · ${item.repsFrom}-$it" } ?: ""))
     }
-    "REPS_UP" -> "${item.repsFrom}-${item.repsTo} powt." to "${item.repsFrom}-${advice.repsTo} powt."
+    "REPS_UP" -> "${item.repsFrom}-${item.repsTo} powtórzeń" to "${item.repsFrom}-${advice.repsTo} powtórzeń"
     "SET_UP" -> plural(item.sets, "seria", "serie", "serii") to
         plural(advice.sets ?: item.sets, "seria", "serie", "serii")
     else -> null
@@ -211,10 +211,10 @@ fun adviceText(item: PlanItem, advice: StoredAdvice): String = when (advice.kind
         "serie ${item.sets} na ${advice.sets}"
 
     "REPS_GOAL" ->
-        "następnym razem: ${advice.repsTo ?: item.repsTo} powt. w serii" +
+        "następnym razem: ${powtorzen(advice.repsTo ?: item.repsTo)} w serii" +
             if (item.hasTargetWeight) " przy ${fmtKg(item.targetKg)} kg" else ""
 
-    else -> advice.repsTo?.let { "bez zmian, cel $it powt. w serii" } ?: "bez zmian"
+    else -> advice.repsTo?.let { "bez zmian, cel ${powtorzen(it)} w serii" } ?: "bez zmian"
 }
 
 /** Propozycja, która niczego w planie nie zmienia - tylko mówi, co dalej. */
@@ -224,3 +224,6 @@ fun isInfoOnly(advice: StoredAdvice): Boolean =
 private fun fmtKg(v: Double): String =
     if (kotlin.math.abs(v - Math.round(v)) < 0.01) Math.round(v).toString()
     else String.format(java.util.Locale.getDefault(), "%.1f", v)
+
+/** Pełne słowo zamiast „powt." - skrót z notatnika nie pasował do zdań pod spodem. */
+private fun powtorzen(n: Int) = plural(n, "powtórzenie", "powtórzenia", "powtórzeń")

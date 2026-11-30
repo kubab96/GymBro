@@ -135,7 +135,7 @@ object ProgressionAdvisor {
         // miejsce bez ruszania planu.
         if (!mode.weight) {
             return if (atTop) {
-                volumeAdvice(item, phase, goal, "szczyt zakresu, a ciężar ma tu stać")
+                volumeAdvice(item, phase, goal, "Zrobiłeś wszystkie powtórzenia, a ciężar ma tu stać - dokładamy powtórzeń.")
             } else null
         }
 
@@ -143,12 +143,22 @@ object ProgressionAdvisor {
         // wtedy, rosną powtórzenia ponad zwykłą granicę dwunastu, a po nich
         // serie. Dotąd była tu cisza - nextWeight nie miał dokąd pójść.
         val exhausted = ladder.isNotEmpty() && ladder.none { it > now.topWeight + 0.001 }
+
+        // Powtórzenia i serie dokładamy do planu, który stoi na ciężarze,
+        // na którym faktycznie trenujesz. Bez tego karta mówiła o skoku
+        // 30 → 32,5 i wydłużała zakres, a w planie dalej stało 27,5 - po
+        // przyjęciu plan miał 8-14 na ciężarze, którego nikt już nie bierze.
+        // Najpierw dogonienie, zakres rusza dopiero przy następnym treningu.
+        if (exhausted || (coarse && goal != TrainingGoal.STRENGTH && atTop && mode.reps)) {
+            catchUp(item, now)?.let { return it }
+        }
+
         if (exhausted) {
             return if (atTop) {
                 exhaustedAdvice(
                     item, phase, goal,
-                    repsReason = "to najcięższy ciężar z twoich talerzy - rosną powtórzenia",
-                    setReason = "najcięższy ciężar z twoich talerzy i zakres wyczerpany - dochodzi seria"
+                    repsReason = "Cięższego ciężaru nie złożysz z twoich talerzy, więc dokładamy powtórzeń.",
+                    setReason = "Cięższego ciężaru nie złożysz z twoich talerzy, a powtórzeń jest już dużo - dokładamy serię."
                 )
             } else repsAdvice(item, now, previous)
         }
@@ -160,14 +170,13 @@ object ProgressionAdvisor {
         // które jako jedyne przybliżają do skoku, nie rosły wcale.
         if (coarse && goal != TrainingGoal.STRENGTH && atTop && mode.reps) {
             val next = ladder.first { it > now.topWeight + 0.001 }
-            val pct = ((next - now.topWeight) / now.topWeight * 100.0).roundToInt()
             val naWyzszym = repsAt(now.topSets, now.topWeight, next, rir)
-            val przepasc = "duży skok ${fmt(now.topWeight)} → ${fmt(next)} kg (+$pct%), " +
-                "na ${fmt(next)} kg wyszłoby około $naWyzszym powt."
+            val przepasc = "Do ${fmt(next)} kg to duży skok - wyszłoby ci tam tylko około " +
+                "${powtorzen(naWyzszym)}."
             return exhaustedAdvice(
                 item, phase, goal,
-                repsReason = "$przepasc - rosną powtórzenia",
-                setReason = "$przepasc, zakres do ${EXHAUSTED_RANGE_REPS} wyczerpany - dochodzi seria"
+                repsReason = "$przepasc Najpierw dołóż powtórzeń na ${fmt(now.topWeight)} kg.",
+                setReason = "$przepasc Powtórzeń jest już dużo, więc dokładamy serię."
             )
         }
 
@@ -182,7 +191,8 @@ object ProgressionAdvisor {
                 item = item,
                 kind = Kind.HOLD,
                 repsTo = item.repsTo,
-                reason = "szczyt zakresu pierwszy raz - jeszcze raz to samo, potem ciężar",
+                reason = "Pierwszy raz zrobiłeś wszystkie powtórzenia. Powtórz to jeszcze raz, " +
+                    "a potem podniesiemy ciężar.",
                 preselected = false
             )
         }
@@ -297,7 +307,8 @@ object ProgressionAdvisor {
             item = item,
             kind = Kind.WEIGHT_UP,
             weightKg = roundKg(next),
-            reason = "szczyt zakresu; skok jest duży, ale powtórzeń tu nie dokładasz",
+            reason = "Zrobiłeś wszystkie powtórzenia. Do ${fmt(next)} kg to duży skok, " +
+                "ale w tym ćwiczeniu nie dokładasz powtórzeń - spróbuj.",
             preselected = false
         )
     }
@@ -378,7 +389,7 @@ object ProgressionAdvisor {
             item = item,
             kind = Kind.WEIGHT_UP,
             weightKg = roundKg(now.topWeight),
-            reason = "trenujesz ciężej, niż masz w planie",
+            reason = "Na ${fmt(now.topWeight)} kg poszło dobrze - wpisujemy ten ciężar do planu.",
             preselected = true
         )
     }
@@ -396,14 +407,21 @@ object ProgressionAdvisor {
      * Dolna granica zostaje, bo 20/12/4 ma sumę w porządku, a ostatnia seria
      * mówi, że ciężar już teraz jest na granicy.
      *
+     * Liczą się tylko serie z planu, pierwsze w kolejności - seria ponad plan
+     * nie dobija zakresu. 13/12/10/8 przy planie 3 x 8-12 dawało sumę 43 na
+     * wymagane 36 i zakres wychodził wyczerpany, choć dwie z trzech serii
+     * z planu nie doszły do dwunastu. Karta mówiła wtedy o przepaści do
+     * następnego progu zamiast podciągnąć plan do ciężaru, na którym poszło.
+     *
      * Wspólne z [ProgressionEngine] - inaczej zegarek proponowałby ten sam
      * ciężar, a karta po treningu wyższy.
      */
     fun rangeDone(sets: List<SetEntry>, repsFrom: Int, repsTo: Int, plannedSets: Int = sets.size): Boolean {
         if (repsTo <= 0 || sets.isEmpty()) return false
         if (sets.size < plannedSets) return false
-        if (repsFrom > 0 && sets.minOf { it.reps } < repsFrom) return false
-        return sets.sumOf { it.reps } >= plannedSets * repsTo
+        val zPlanu = if (plannedSets > 0) sets.take(plannedSets) else sets
+        if (repsFrom > 0 && zPlanu.minOf { it.reps } < repsFrom) return false
+        return zPlanu.sumOf { it.reps } >= zPlanu.size * repsTo
     }
 
     /**
@@ -432,21 +450,26 @@ object ProgressionAdvisor {
         if (item.repsTo <= 0) return null
         if (!item.progress.reps) return null
         val goal = repsGoal(now.topSets, item.repsFrom, item.repsTo)
-        val przy = if (item.hasTargetWeight) " przy ${fmt(now.topWeight)} kg" else ""
+        val przy = if (item.hasTargetWeight) " na ${fmt(now.topWeight)} kg" else ""
         val zmiana = previous?.takeIf { it.tonnage > 0.0 }?.let {
             (now.tonnage - it.tonnage) / it.tonnage * 100.0
         }
-        val tonaz = if (zmiana != null) {
-            "tonaż ${fmt(previous!!.tonnage)} → ${fmt(now.tonnage)} kg " +
-                "(${if (zmiana >= 0) "+" else ""}${zmiana.roundToInt()}%)"
-        } else ""
+        // Tonaż to słowo z podręcznika, nie z siłowni. Na karcie zostaje sam
+        // kierunek i procent - kilogramy razy powtórzenia nikomu nic nie mówiły.
+        val porownanie = zmiana?.roundToInt()?.let { pct ->
+            when {
+                pct > 0 -> "Łącznie zrobiłeś o $pct% więcej niż poprzednio."
+                pct < 0 -> "Łącznie zrobiłeś o ${-pct}% mniej niż poprzednio."
+                else -> "Łącznie zrobiłeś tyle samo co poprzednio."
+            }
+        }
 
         if (zmiana != null && zmiana < 0.0) {
             return Advice(
                 item = item,
                 kind = Kind.HOLD,
                 repsTo = goal,
-                reason = "$tonaz - słabiej niż poprzednio, cel $goal powt.$przy zostaje",
+                reason = "$porownanie Zostań$przy i celuj w ${powtorzen(goal)} w serii.",
                 preselected = false
             )
         }
@@ -454,10 +477,10 @@ object ProgressionAdvisor {
             item = item,
             kind = Kind.REPS_GOAL,
             repsTo = goal,
-            reason = listOf(
-                tonaz,
-                "ciężar w górę po ${item.sets} x ${item.repsTo}"
-            ).filter { it.isNotBlank() }.joinToString(", "),
+            reason = listOfNotNull(
+                porownanie,
+                "Ciężar pójdzie w górę, gdy zrobisz ${item.sets} x ${item.repsTo}."
+            ).joinToString(" "),
             preselected = true
         )
     }
@@ -477,7 +500,6 @@ object ProgressionAdvisor {
         val next = ladder.firstOrNull { it > now.topWeight + 0.001 } ?: return null
         val reps = repsAt(now.topSets, now.topWeight, next, rir)
         if (item.repsFrom > 0 && reps < item.repsFrom) return null
-        val pct = ((next - now.topWeight) / now.topWeight * 100.0).roundToInt()
         // Zakres wydłużony na czas przepaści wraca do dwunastu razem ze skokiem:
         // był mostem, nie celem. Bez tego po skoku na 18 kg plan dalej kazałby
         // dobijać czternastu, a ciężar stałby kolejne tygodnie. Zakres z dołem
@@ -490,8 +512,8 @@ object ProgressionAdvisor {
             kind = Kind.WEIGHT_UP,
             weightKg = roundKg(next),
             repsTo = zakres,
-            reason = "${now.totalReps} powt. w ${now.topSets.size} seriach; skok $pct%, " +
-                "z przeliczenia wychodzi około $reps powt. na ${fmt(next)} kg",
+            reason = "Zrobiłeś wszystkie powtórzenia, więc czas na ${fmt(next)} kg - " +
+                "powinno wyjść około ${powtorzen(reps)} w serii.",
             preselected = true
         )
     }
@@ -512,18 +534,25 @@ object ProgressionAdvisor {
         // Przy dużym przekroczeniu skok liczy się z równoważności powtórzeń
         // i zapas go nie zmniejsza - „najmniejszy skok" przy +7% był nieprawdą.
         if (bigJump) {
-            return "${now.totalReps} powt. w ${now.topSets.size} seriach, " +
-                "średnio ${fmt(now.avgReps)} - ciężar przeliczony z powtórzeń"
+            return "Zrobiłeś dużo więcej powtórzeń, niż zakłada plan - ciężar może pójść mocniej w górę."
         }
         val base = when {
-            rir != null && rir >= RIR_TOO_LIGHT -> "zapas ${rirLabel(rir)} w każdej serii"
-            atTop -> "${now.totalReps} powt. w ${now.topSets.size} seriach, zakres wyczerpany"
-            else -> "${now.minReps} powt. w najsłabszej serii"
+            rir != null && rir >= RIR_TOO_LIGHT -> "Każda seria skończyła się z dużym zapasem - ciężar jest za lekki."
+            atTop -> "Zrobiłeś wszystkie powtórzenia - czas na większy ciężar."
+            else -> "Zostało ci sporo zapasu - ciężar może pójść w górę."
         }
-        return if (rir == 0) "$base, na granicy - najmniejszy skok" else base
+        return if (rir == 0) "$base Szło na granicy, więc tylko o najmniejszy krok." else base
     }
 
-    private fun rirLabel(rir: Int) = if (rir >= RIR_TOO_LIGHT) "3+" else rir.toString()
+    /** „1 powtórzenie", „3 powtórzenia", „8 powtórzeń" - karta mówi pełnym słowem. */
+    private fun powtorzen(n: Int): String {
+        val slowo = when {
+            n == 1 -> "powtórzenie"
+            n % 10 in 2..4 && n % 100 !in 12..14 -> "powtórzenia"
+            else -> "powtórzeń"
+        }
+        return "$n $slowo"
+    }
 
     // ---- Objętość ---------------------------------------------------------
 
@@ -538,7 +567,7 @@ object ProgressionAdvisor {
         item: PlanItem,
         phase: Phase,
         goal: TrainingGoal,
-        repsReason: String = "szczyt zakresu, ale skok ciężaru jest za duży"
+        repsReason: String = "Zrobiłeś wszystkie powtórzenia, ale do następnego ciężaru jest duży skok - najpierw dołóż powtórzeń."
     ): Advice? {
         if (item.repsTo in 1 until LONG_RANGE_REPS) {
             // Krótki zakres, ale powtórzeń nie wolno dokładać. Seria nie jest
@@ -565,7 +594,7 @@ object ProgressionAdvisor {
             item = item,
             kind = Kind.SET_UP,
             sets = item.sets + 1,
-            reason = "zakres powtórzeń wyczerpany",
+            reason = "Zrobiłeś wszystkie powtórzenia - dokładamy serię.",
             preselected = true
         )
     }
@@ -665,9 +694,9 @@ object ProgressionAdvisor {
             kind = Kind.WEIGHT_DOWN,
             weightKg = (target * 10).roundToInt() / 10.0,
             reason = if (below) {
-                "od $stuck treningów poniżej dolnej granicy zakresu"
+                "Od $stuck treningów nie dochodzisz do ${powtorzen(item.repsFrom)} w serii. Lżejszy ciężar pozwoli znowu ruszyć."
             } else {
-                "od $stuck treningów na granicy bez poprawy"
+                "Od $stuck treningów stoisz w miejscu, a każda seria idzie do upadku. Lżejszy ciężar pozwoli znowu ruszyć."
             },
             preselected = false
         )

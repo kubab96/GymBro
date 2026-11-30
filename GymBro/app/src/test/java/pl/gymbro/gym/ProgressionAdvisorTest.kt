@@ -133,7 +133,8 @@ class ProgressionAdvisorTest {
     fun `spadek tonazu ponizej szczytu mowi bez zmian z liczbami`() {
         val a = advise(listOf(outing(80.0, 10), outing(80.0, 11)))
         assertEquals(ProgressionAdvisor.Kind.HOLD, a?.kind)
-        assertTrue("powod ma niesc procent spadku: ${a?.reason}", a!!.reason.contains("-9%"))
+        assertTrue("powod ma niesc procent spadku: ${a?.reason}", a!!.reason.contains("o 9% mniej"))
+        assertTrue("bez slow z podrecznika: ${a.reason}", !a.reason.contains("tonaż"))
         assertTrue(!a.preselected)
     }
 
@@ -142,7 +143,7 @@ class ProgressionAdvisorTest {
         val a = advise(listOf(outing(80.0, 11), outing(80.0, 10)))
         assertEquals(ProgressionAdvisor.Kind.REPS_GOAL, a?.kind)
         assertEquals(12, a?.repsTo)
-        assertTrue(a!!.reason.contains("+10%"))
+        assertTrue(a!!.reason, a.reason.contains("o 10% więcej"))
     }
 
     @Test
@@ -219,7 +220,7 @@ class ProgressionAdvisorTest {
         )
         assertEquals(ProgressionAdvisor.Kind.REPS_UP, a?.kind)
         assertEquals(14, a?.repsTo)
-        assertTrue(a!!.reason, a.reason.contains("duży skok"))
+        assertTrue(a!!.reason, a.reason.contains("duży skok") && a.reason.contains("około 7 powtórzeń"))
     }
 
     @Test
@@ -723,6 +724,46 @@ class ProgressionAdvisorTest {
         assertEquals(42.5, prostowanie?.weightKg!!, 0.001)
     }
 
+    // ---- Z prawdziwego treningu B z 28.11.2026 ---------------------------
+
+    @Test
+    fun `seria ponad plan nie dobija zakresu`() {
+        // 13/12/10/8 przy planie 3 x 8-12: suma czterech serii to 43 na 36,
+        // ale z trzech serii planu tylko 35.
+        val serie = wyciag(30.0, 13, 12, 10, 8).topSets
+        assertTrue(!ProgressionAdvisor.rangeDone(serie, 8, 12, plannedSets = 3))
+        assertTrue(ProgressionAdvisor.rangeDone(wyciag(30.0, 12, 12, 12, 6).topSets, 8, 12, 3))
+    }
+
+    @Test
+    fun `prostowanie na 30 kg przy planie 27,5 podciaga plan, nie mowi o skoku`() {
+        // Karta mowila "duzy skok 30 → 32,5 kg - rosna powtorzenia" i zostawiala
+        // w planie 27,5. Na 30 kg poszlo w zakresie, wiec plan ma stanac na 30.
+        val stos = StepLadder.rungs(27.5, null, 20)
+        val a = ProgressionAdvisor.advise(
+            pozycjaC(8, 12).copy(targetKg = 27.5), listOf(wyciag(30.0, 13, 12, 10, 8)), stos,
+            TrainingGoal.HYPERTROPHY, Phase.BULK
+        )
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
+        assertEquals(30.0, a?.weightKg!!, 0.001)
+    }
+
+    @Test
+    fun `przepasc przy ciezarze ponad planem najpierw podciaga plan`() {
+        // 3 x 12 na 16,8 kg przy planie 15: na 18,6 wychodzi siedem powtorzen,
+        // wiec skok za duzy - ale zakresu nie wydluzamy na ciezarze, ktorego
+        // w planie nie ma.
+        val para = listOf(15.0, 16.8, 18.6)
+        val a = advise(
+            listOf(outing(16.8, 12, n = 3, rir = 0)),
+            item = item(sets = 3, target = 15.0),
+            ladder = para
+        )
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
+        assertEquals(16.8, a?.weightKg!!, 0.001)
+        assertNull("zakres rusza dopiero przy nastepnym treningu", a.repsTo)
+    }
+
     @Test
     fun `prostowanie 18-13-11 przy zakresie do 15 mowi o spadku tonazu`() {
         // Poprzednio 16/15/12, czyli 43 powtorzenia na 40 kg - teraz 42.
@@ -731,6 +772,6 @@ class ProgressionAdvisorTest {
             emptyList(), TrainingGoal.HYPERTROPHY, Phase.BULK
         )
         assertEquals(ProgressionAdvisor.Kind.HOLD, a?.kind)
-        assertTrue(a!!.reason, a.reason.contains("1720") && a.reason.contains("1680"))
+        assertTrue(a!!.reason, a.reason.contains("o 2% mniej"))
     }
 }

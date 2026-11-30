@@ -186,7 +186,7 @@ object ProgressionReview {
         } else {
             reps.joinToString("/")
         }
-        val weight = if (item.hasTargetWeight) " @ ${fmt(top)} kg" else ""
+        val weight = if (item.hasTargetWeight) " na ${fmt(top)} kg" else ""
         val rirs = atTop.mapNotNull { it.rir }
         val rir = if (rirs.size == atTop.size && rirs.isNotEmpty()) {
             ", zapas ${if (rirs.min() >= 3) "3+" else rirs.min()}"
@@ -266,7 +266,7 @@ object ProgressionReview {
         ProgressionAdvisor.Kind.HOLD -> "bez zmian"
 
         ProgressionAdvisor.Kind.REPS_GOAL ->
-            "cel ${advice.repsTo ?: advice.item.repsTo} powt. w serii"
+            "cel ${pl.gymbro.ui.plural(advice.repsTo ?: advice.item.repsTo, "powtórzenie", "powtórzenia", "powtórzeń")} w serii"
     }
 
     private fun fmt(v: Double): String =

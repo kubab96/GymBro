@@ -190,6 +190,12 @@ Dolna granica zostaje, bo 20/16/7/7 ma sumę w porządku, a dwie ostatnie serie
 mówią, że ciężar już jest na granicy. Wielkość skoku i równoważność Epleya
 liczą się od **średniej** powtórzeń, nie od najmniejszej.
 
+Liczą się **tylko serie z planu**, pierwsze w kolejności - seria ponad plan
+zakresu nie dobija. 13/12/10/8 przy planie 3 × 8-12 to suma 43 na 36, ale
+z trzech serii planu 35: zakres niewyczerpany. Wcześniej czwarta seria
+zaliczała zakres i karta mówiła o przepaści do następnego progu, choć dwie
+serie nie doszły do dwunastu. *Konwencja.*
+
 **Zakres niewyczerpany nigdy nie kończy się ciszą:**
 
 | tonaż względem poprzedniego razu | karta |
@@ -198,6 +204,13 @@ liczą się od **średniej** powtórzeń, nie od najmniejszej.
 | niższy | **bez zmian** (`HOLD`) z liczbami: „tonaż 1505 → 1365 kg (-9%)" |
 
 Obie karty niczego w planie nie zmieniają, mają jeden przycisk „Rozumiem".
+
+**Opis na karcie to zwykłe zdanie do ciebie**, nie zapis rachunku: „Zrobiłeś
+wszystkie powtórzenia, więc czas na 19,1 kg - powinno wyjść około 8
+powtórzeń w serii". Bez słów „tonaż", „zakres wyczerpany", „z przeliczenia"
+i skrótu „powt." - te nazwy zostają w tym dokumencie i w kodzie. Porównanie
+z poprzednim razem to sam kierunek i procent („łącznie o 9% mniej"),
+bez kilogramów razy powtórzenia.
 Ten sam cel N idzie na zegarek jako propozycja pierwszej serii
 (`ProgressionEngine`), więc karta i zegarek się nie rozjeżdżają.
 Szczyt zakresu przy grubym progu, który czeka na potwierdzenie z drugiej
@@ -242,6 +255,10 @@ seria. Skok sprawdzamy po każdym treningu, gdy tylko średnia sięga
 zwykłego zakresu (do 12). Wypada, gdy z równoważności Epleya (średnia
 powtórzeń plus zapas) wychodzi na wyższym progu co najmniej `repsFrom`.
 Skok zabiera ze sobą powrót zakresu do 12 - wydłużony był mostem, nie celem.
+Gdy trenujesz ciężej, niż stoi w planie, a powtórzenia mieszczą się
+w zakresie, najpierw plan dogania ten ciężar (np. 27,5 → 30 kg), a zakres
+rusza dopiero przy następnym treningu - inaczej po przyjęciu karty plan
+miałby wydłużony zakres na ciężarze, którego nikt już nie bierze.
 Zakres z dołem od 12 wzwyż (np. 15-20) jest wyborem i zostaje. Zegarek
 w przepaści zostawia ciężar i celuje w średnią plus jedno.
 
