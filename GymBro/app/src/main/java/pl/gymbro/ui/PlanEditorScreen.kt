@@ -149,7 +149,10 @@ fun PlanEditorScreen() {
     // i Trening sam z siebie nie zobaczyłby, że jednostka zniknęła.
     suspend fun reloadPrograms() {
         programs = withContext(Dispatchers.IO) {
-            programRepo.all().map { ProgramOption(it, programRepo.planCount(it.id)) }
+            val zPropozycjami = planRepo.programsWithAdvice()
+            programRepo.all().map {
+                ProgramOption(it, programRepo.planCount(it.id), it.id in zPropozycjami)
+            }
         }
     }
 
@@ -513,22 +516,17 @@ private fun UnitListCard(
             Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(plan.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                // Propozycje po treningu widać już na liście - żeby było
-                // wiadomo, do której jednostki zajrzeć.
-                if (pending > 0) {
-                    Text(
-                        plural(pending, "propozycja", "propozycje", "propozycji"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
+            // Propozycje po treningu widać już na liście - żeby było wiadomo,
+            // do której jednostki zajrzeć. Sama kropka, bez liczby, jak na
+            // pasku zakładek i na karcie planu.
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    plan.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (pending > 0) AdviceDot(Modifier.padding(start = 8.dp))
             }
             Box {
                 IconButton(onClick = { menu = true }) {

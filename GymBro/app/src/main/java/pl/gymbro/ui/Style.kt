@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /**
  * Wspólne klocki wyglądu - te same w Treningu, Planie, Kaloriach, Wadze
@@ -145,6 +147,29 @@ internal fun GroupLabel(text: String, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier.padding(start = 2.dp, top = 18.dp, bottom = 6.dp)
+    )
+}
+
+/**
+ * Kropka „czekają propozycje" - jedna dla paska zakładek, planu i jednostki.
+ *
+ * Kropka, nie liczba: czerwone „4" na pasku czytało się jak cztery błędy
+ * do usunięcia, a liczba nic nie mówi, zanim się nie zajrzy. Kolor ten sam
+ * co karta propozycji w jednostce, żeby było wiadomo, czego szukać.
+ * [ring] to obwódka w kolorze tła - na ikonie paska kropka odcina się
+ * od rysunku zamiast się z nim zlewać.
+ */
+@Composable
+internal fun AdviceDot(modifier: Modifier = Modifier, ring: Color? = null, size: Int = 10) {
+    val dot = MaterialTheme.colorScheme.secondary
+    Box(
+        modifier
+            .size(if (ring != null) (size + 4).dp else size.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .then(if (ring != null) Modifier.background(ring).padding(2.dp) else Modifier)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(dot)
+            .semantics { contentDescription = "Nowe propozycje" }
     )
 }
 

@@ -56,8 +56,14 @@ import pl.gymbro.data.Program
  * co mogłaby zepsuć.
  */
 
-/** Program razem z liczbą jednostek - do wyświetlenia na karcie. */
-data class ProgramOption(val program: Program, val planCount: Int)
+/**
+ * Program razem z liczbą jednostek - do wyświetlenia na karcie.
+ *
+ * [hasAdvice]: w którejś jednostce czekają propozycje. Kropka była dotąd
+ * tylko przy jednostce, więc z listy planów nie było widać, do którego
+ * wejść - trzeba było otwierać po kolei.
+ */
+data class ProgramOption(val program: Program, val planCount: Int, val hasAdvice: Boolean = false)
 
 @Composable
 fun ProgramList(
@@ -156,8 +162,10 @@ private fun ProgramCard(
                     Text(
                         option.program.name,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (option.hasAdvice) AdviceDot(Modifier.padding(start = 8.dp))
                     if (active) {
                         Text(
                             "aktywny",

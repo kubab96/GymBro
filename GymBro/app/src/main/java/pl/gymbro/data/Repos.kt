@@ -505,6 +505,15 @@ class PlanRepository(context: Context) {
             null
         ).mapAll { it.long("plan_id") to it.int("n") }.toMap()
 
+    /** Plany (programy), w których którakolwiek jednostka ma czekającą propozycję. */
+    fun programsWithAdvice(): Set<Long> =
+        db.readableDatabase.rawQuery(
+            "SELECT DISTINCT p.program_id AS id FROM plan_item pi " +
+                "JOIN plan p ON p.id = pi.plan_id " +
+                "WHERE pi.adv_kind IS NOT NULL AND p.program_id IS NOT NULL",
+            null
+        ).mapAll { it.long("id") }.toSet()
+
     /**
      * Po zajrzeniu w jednostkę jej plakietka gaśnie, ale propozycje zostają
      * do decyzji.

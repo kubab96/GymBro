@@ -567,6 +567,11 @@ fun WorkoutScreen() {
                         // Dopiero teraz jednostka ma datę zakończenia, więc kolejka
                         // musi się przeliczyć - inaczej lista pokaże stan sprzed sesji.
                         reloadPlanOptions()
+                        // Kropka propozycji na pasku i na kartach w Planie.
+                        // Koniec z zegarka szedł przez pełny Refresh, a koniec
+                        // z telefonu nie podbijał niczego - kropka zapalała się
+                        // dopiero przy pierwszej zmianie zakładki.
+                        Refresh.bump()
                     }
                 }
             )

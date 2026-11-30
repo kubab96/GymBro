@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Badge
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.MaterialTheme
 import pl.gymbro.data.Db
@@ -312,7 +312,12 @@ fun GymBroApp() {
                             // żeby rzucić się w oczy przy jasnym słońcu.
                             val ikona = if (tab == i) t.icon.filled else t.icon.outline
                             if (i == PLAN_TAB && unseenAdvice > 0) {
-                                BadgedBox(badge = { Badge { Text("$unseenAdvice") } }) {
+                                BadgedBox(badge = {
+                                    pl.gymbro.ui.AdviceDot(
+                                        Modifier.offset(x = (-2).dp, y = 1.dp),
+                                        ring = androidx.compose.material3.NavigationBarDefaults.containerColor
+                                    )
+                                }) {
                                     Icon(ikona, contentDescription = t.label)
                                 }
                             } else {
