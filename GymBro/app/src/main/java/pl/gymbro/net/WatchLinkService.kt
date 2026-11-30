@@ -1,5 +1,6 @@
 package pl.gymbro.net
 
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import android.util.Log
 import pl.gymbro.MainActivity
@@ -235,6 +238,9 @@ class WatchLinkService : Service() {
         /** Stan zgodny z tym, co ma być: trwa trening albo pilot jest na stałe. */
         fun sync(context: Context, sessionActive: Boolean) {
             if (sessionActive || always(context)) start(context) else stop(context)
+            // Tu, bo przez sync przechodzi każde otwarcie aplikacji. Raz na
+            // proces i bez skutku, gdy system już obserwuje zegarek.
+            WatchCompanion.observeAll(context)
         }
 
         /**
@@ -330,6 +336,55 @@ class WatchLinkService : Service() {
             runCatching { context.startActivity(wprost) }
                 .recoverCatching { context.startActivity(zapasowy) }
         }
+
+        /**
+         * Autostart HyperOS - czy system pozwoli pilotowi wstać po ubiciu.
+         *
+         * START_STICKY podnosi ubitą usługę sam, ale HyperOS przepuszcza to
+         * tylko aplikacjom z włączonym autostartem, a nowa aplikacja ma go
+         * wyłączonego. 28.11 czyszczenie pamięci ubiło pilota trzy razy i ani
+         * razu nie wstał. Powiązanie z zegarkiem ([WatchCompanion]) budzi go
+         * przy połączeniu zegarka, ale na Androidzie 13 nie po ubiciu przy
+         * stałym połączeniu - to zostaje autostartowi.
+         *
+         * Stanu nie ma w publicznym API: to dodatkowe uprawnienie Xiaomi pod
+         * numerem 10008 (`cmd appops get pl.gymbro` pokazuje je jako
+         * MIUIOP(10008)), czytane tą samą drogą co zwykłe uprawnienia. Null
+         * znaczy „nie wiadomo" - inny producent albo system, który tego nie
+         * zdradza. Profil wtedy milczy, zamiast straszyć czymś, czego nie ma.
+         */
+        fun autostartAllowed(context: Context): Boolean? {
+            if (!Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) return null
+            return runCatching {
+                val ops = context.getSystemService(AppOpsManager::class.java)
+                val check = AppOpsManager::class.java.getMethod(
+                    "checkOpNoThrow",
+                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java
+                )
+                check.invoke(ops, OP_AUTOSTART, Process.myUid(), context.packageName) as Int ==
+                    AppOpsManager.MODE_ALLOWED
+            }.getOrNull()
+        }
+
+        /**
+         * Lista autostartu HyperOS, a gdyby jej nie było - ustawienia
+         * aplikacji, gdzie ten sam przełącznik też stoi.
+         */
+        fun openAutostart(context: Context) {
+            val wprost = Intent()
+                .setComponent(ComponentName(MIUI_SECURITY, MIUI_AUTOSTART))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val zapasowy = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(wprost) }
+                .recoverCatching { context.startActivity(zapasowy) }
+        }
+
+        private const val OP_AUTOSTART = 10008
+        private const val MIUI_SECURITY = "com.miui.securitycenter"
+        private const val MIUI_AUTOSTART = "com.miui.permcenter.autostart.AutoStartManagementActivity"
 
         /**
          * Hasło, którym zegarek potwierdza, że to on.

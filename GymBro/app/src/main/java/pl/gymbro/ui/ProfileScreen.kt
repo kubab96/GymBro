@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
@@ -91,6 +93,10 @@ import pl.gymbro.nutrition.Targets
 import pl.gymbro.data.Sex
 import pl.gymbro.data.UserProfile
 import pl.gymbro.net.WatchLinkService
+import pl.gymbro.net.WatchCompanion
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import pl.gymbro.gym.Loading
 
 /**
@@ -215,6 +221,105 @@ fun ProfileScreen() {
         }
     }
 
+    // Dwie drogi, którymi pilot wraca po ubiciu przez system: powiązanie
+    // z zegarkiem (budzi przy połączeniu zegarka) i autostart HyperOS
+    // (podnosi usługę po ubiciu). Bez nich „Działa" mówiło prawdę tylko do
+    // pierwszego czyszczenia pamięci - patrz WatchCompanion.
+    val companionOk = remember { WatchCompanion.supported(context) }
+    var watchLinked by remember { mutableStateOf(WatchCompanion.linked(context).isNotEmpty()) }
+    var autostart by remember { mutableStateOf(WatchLinkService.autostartAllowed(context)) }
+    var linkNote by remember { mutableStateOf<String?>(null) }
+    var watchChoice by remember { mutableStateOf<List<WatchCompanion.Device>?>(null) }
+    var linkingAddress by remember { mutableStateOf<String?>(null) }
+
+    /** Wszystko o pilocie od nowa - każdą z tych rzeczy zmienia się poza aplikacją. */
+    fun odczytajPilota() {
+        batteryFree = WatchLinkService.batteryUnrestricted(context)
+        linkListening = WatchLinkService.listening
+        linkAllowed = WatchLinkService.canStart(context)
+        watchLinked = WatchCompanion.linked(context).isNotEmpty()
+        autostart = WatchLinkService.autostartAllowed(context)
+    }
+
+    // Powrót z okna baterii albo z ustawień autostartu. Zakładka żyje w tle
+    // i nie składa się od nowa, więc bez tego Profil pokazywał stan sprzed
+    // wyjścia, choć przełącznik w ustawieniach był już włączony.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obserwator = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) odczytajPilota()
+        }
+        lifecycleOwner.lifecycle.addObserver(obserwator)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obserwator) }
+    }
+
+    val companionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val adres = linkingAddress
+        linkingAddress = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && adres != null) {
+            // Android 12 nie zgłasza utworzenia powiązania osobno - obserwacja
+            // musi ruszyć stąd. Na 13 powtórzona nic nie zmienia.
+            WatchCompanion.observe(context, adres)
+            WatchLinkService.sync(context, sessionActive = false)
+            linkNote = null
+        }
+        odczytajPilota()
+        // Wyjątek od baterii i pilot dochodzą asynchronicznie.
+        mainHandler.postDelayed({ odczytajPilota() }, 600)
+    }
+
+    fun powiaz(device: WatchCompanion.Device) {
+        linkNote = null
+        linkingAddress = device.address
+        WatchCompanion.associate(
+            context, device.address,
+            onChooser = {
+                companionLauncher.launch(
+                    androidx.activity.result.IntentSenderRequest.Builder(it).build()
+                )
+            },
+            onError = {
+                linkingAddress = null
+                linkNote = it
+            }
+        )
+    }
+
+    fun wybierzZegarek(wszystkie: List<WatchCompanion.Device>) {
+        val zegarek = WatchCompanion.pick(wszystkie)
+        when {
+            zegarek != null -> powiaz(zegarek)
+            wszystkie.isEmpty() ->
+                linkNote = "Telefon nie ma sparowanych urządzeń - połącz najpierw zegarek w aplikacji Zepp"
+            // Kilka zegarków albo żaden po nazwie: wybór należy do Ciebie,
+            // zgadywanie budziłoby pilota na zegarek z szuflady.
+            else -> watchChoice = WatchCompanion.watches(wszystkie).ifEmpty { wszystkie }
+        }
+    }
+
+    // Lista sparowanych urządzeń od Androida 12 wymaga zgody na urządzenia
+    // w pobliżu. Tu zwykle już jest, bo prosi o nią waga.
+    val bondedLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { ok ->
+        val wszystkie = WatchCompanion.bonded(context)
+        if (ok && wszystkie != null) wybierzZegarek(wszystkie)
+        else linkNote = "Bez zgody na urządzenia w pobliżu nie widać zegarka"
+    }
+
+    fun zacznijPowiazanie() {
+        val wszystkie = WatchCompanion.bonded(context)
+        if (wszystkie != null) {
+            wybierzZegarek(wszystkie)
+            return
+        }
+        @android.annotation.SuppressLint("InlinedApi")
+        val zgoda = android.Manifest.permission.BLUETOOTH_CONNECT
+        bondedLauncher.launch(zgoda)
+    }
+
     /** Stan z bazy staje się i stanem zapisanym, i szkicem. */
     fun adopt(p: UserProfile, inv: Inventory) {
         profile = Cache.put(Cache.PROFILE, p)
@@ -267,9 +372,7 @@ fun ProfileScreen() {
     // wtedy, gdy nie ma tu rozgrzebanych zmian, bo odczyt zamazałby szkic.
     LaunchedEffect(Refresh.version) {
         counts = withContext(Dispatchers.IO) { sessions.historyCounts() }
-        batteryFree = WatchLinkService.batteryUnrestricted(context)
-        linkListening = WatchLinkService.listening
-        linkAllowed = WatchLinkService.canStart(context)
+        odczytajPilota()
         if (loaded && !dirtyNow) {
             val p = withContext(Dispatchers.IO) { profileRepo.get() }
             val inv = withContext(Dispatchers.IO) { gymRepo.inventory() }
@@ -435,6 +538,9 @@ fun ProfileScreen() {
         !linkAlways -> "Wyłączony - włączy się na czas treningu"
         else -> "Nie działa - otwórz tę aplikację jeszcze raz"
     }
+    // Czy pilot przetrwa noc, a nie tylko tę chwilę. Nieznane (inny
+    // producent, telefon bez powiązań) nie jest powodem do ostrzeżenia.
+    val pilotSafe = batteryFree && (watchLinked || !companionOk) && autostart != false
 
     when (sub) {
         // Zegarek jest tu ustawieniem, nie zakładką: podłączasz go raz
@@ -591,6 +697,46 @@ fun ProfileScreen() {
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 12.dp)
                         ) { Text("Zezwól na urządzenia w pobliżu") }
                     }
+                    if (companionOk) {
+                        SettingsRow(
+                            title = "Powiązanie z zegarkiem",
+                            subtitle = linkNote ?: if (watchLinked)
+                                "System budzi pilota, gdy zegarek łączy się z telefonem"
+                            else "Bez powiązania ubitego pilota budzi dopiero otwarcie GymBro. " +
+                                "Serie poczekają w zegarku.",
+                            icon = Icons.Filled.Link,
+                            iconTint = if (watchLinked) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.tertiary
+                        ) {
+                            if (watchLinked) StatusDot(true)
+                        }
+                        if (!watchLinked) {
+                            Button(
+                                onClick = { zacznijPowiazanie() },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 12.dp)
+                            ) { Text("Powiąż z zegarkiem") }
+                        }
+                    }
+                    // Tylko na Xiaomi, bo tylko tam wiadomo, o co pytać.
+                    autostart?.let { wlaczony ->
+                        SettingsRow(
+                            title = "Autostart",
+                            subtitle = if (wlaczony) "Włączony - pilot ubity przez system wstaje sam"
+                            else "Wyłączony - pilot ubity przy czyszczeniu pamięci nie wstanie, " +
+                                "dopóki nie otworzysz GymBro",
+                            icon = Icons.Filled.RestartAlt,
+                            iconTint = if (wlaczony) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.tertiary
+                        ) {
+                            if (wlaczony) StatusDot(true)
+                        }
+                        if (!wlaczony) {
+                            Button(
+                                onClick = { WatchLinkService.openAutostart(context) },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 12.dp)
+                            ) { Text("Włącz autostart") }
+                        }
+                    }
                     // Drugi stan, osobny od pierwszego i ważniejszy, niż
                     // wygląda: pilot może działać teraz i zginąć za kwadrans.
                     // Dopóki system ma prawo go ubić, "działa" mówi prawdę
@@ -649,6 +795,29 @@ fun ProfileScreen() {
                             subtitle = "http://127.0.0.1:${WatchLinkService.PORT}",
                             icon = Icons.Filled.Code,
                             iconTint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            watchChoice?.let { lista ->
+                ActionSheet(
+                    onDismiss = { watchChoice = null },
+                    icon = Icons.Filled.Watch,
+                    tone = MaterialTheme.colorScheme.primary,
+                    title = "Który to zegarek?",
+                    text = "Wybierz go spośród urządzeń sparowanych z telefonem.",
+                    primary = SheetAction("Anuluj") { watchChoice = null }
+                ) {
+                    lista.forEachIndexed { i, d ->
+                        SettingsRow(
+                            title = d.name,
+                            subtitle = d.address,
+                            icon = Icons.Filled.Watch,
+                            first = i == 0,
+                            onClick = {
+                                watchChoice = null
+                                powiaz(d)
+                            }
                         )
                     }
                 }
@@ -864,14 +1033,14 @@ fun ProfileScreen() {
         SettingsGroup {
             SettingsRow(
                 title = "Zegarek",
-                subtitle = if (pilotOk && !batteryFree) "Pilot działa, ale system może go wyłączyć w tle"
+                subtitle = if (pilotOk && !pilotSafe) "Pilot działa, ale system może go wyłączyć w tle"
                 else pilotStatus,
                 icon = Icons.Filled.Watch,
                 first = true,
                 chevron = true,
                 onClick = { sub = ProfileSub.WATCH }
             ) {
-                StatusDot(pilotOk && batteryFree, warn = pilotOk)
+                StatusDot(pilotOk && pilotSafe, warn = pilotOk)
             }
             SettingsRow(
                 title = "Health Connect",
