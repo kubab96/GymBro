@@ -14,7 +14,12 @@ function initLogger() {
   }
 }
 
-const DEBUG = true
+// Wylaczone. Wlaczone szlo do logu kazdy pakiet Bluetooth w calosci - zrzut
+// szesnastkowy, JSON z tablica bajtow, odpowiedz jeszcze raz - w tym samym
+// watku, ktory obsluguje dotyk. Pelny stan przychodzi po kazdym uruchomieniu
+// strony, czyli po kazdym podniesieniu nadgarstka w treningu, i wtedy byly to
+// kilkanascie kilobajtow napisow do logu, ktorego nikt nie czyta.
+const DEBUG = false
 
 export const MESSAGE_SIZE = 3600
 export const MESSAGE_HEADER = 16

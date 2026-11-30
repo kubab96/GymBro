@@ -8,7 +8,10 @@ function initLogger() {
   logger = Logger.getLogger('side-message')
 }
 
-const DEBUG = true
+// Wylaczone z tego samego powodu co w message.js: zrzut kazdego pakietu do
+// logu to praca na kazdym zadaniu z zegarka, a logu uslugi towarzyszacej
+// w aplikacji Zepp i tak nie da sie przeczytac.
+const DEBUG = false
 
 export const MESSAGE_SIZE = 3600
 export const MESSAGE_HEADER = 16

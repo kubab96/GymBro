@@ -64,6 +64,8 @@ node tools/qr.js podglad.txt qr/zegarek-qr.png
 
 Kod jest ważny tydzień. Katalog `qr/` jest poza repozytorium.
 
+`zeus build` przepuszcza przez rollup każdy plik `.js` w katalogu, także skrypty z `tools/`. Dosłowne `require('./check.js')` w skrypcie narzędziowym wywraca build („Could not resolve") - sąsiedni plik ładuj przez `require(path.join(__dirname, ...))`. Tak paczka nie budowała się od dodania `tools/zrzuty.js` (24.11) do 30.11.
+
 `tools/check.js` ładuje prawdziwy `page/index.js` z zaślepkami pod `@zos/*` i pod telefon, po czym przechodzi scenariusze tak, jak robi to palec. **Sprawdza zachowanie, nie składnię** - przepływ ekranów, licznik serii, kolejkę offline, liczbę zapisów do widgetów. Nie powie, że napis się obcina.
 
 ### Telefon przez adb

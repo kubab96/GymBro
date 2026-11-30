@@ -18,7 +18,11 @@ const path = require('path')
 const os = require('os')
 const zlib = require('zlib')
 const { execFileSync } = require('child_process')
-const h = require('./check.js')
+// Ścieżka składana, nie dosłowna. `zeus build` przepuszcza przez rollup każdy
+// plik .js w katalogu, także te w tools/, a dosłowne `require('./check.js')`
+// traktuje jako zewnętrzny moduł, którego nie umie znaleźć - paczka zegarka
+// nie budowała się od dnia, w którym doszedł ten skrypt.
+const h = require(path.join(__dirname, 'check.js'))
 
 const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const ASSETS = path.join(__dirname, '..', 'assets', 'common.r')
