@@ -27,14 +27,10 @@ const GREEN = 0x0b4a42
 const GREY = 0x2a3036
 const HEART = 0xff7a7a
 
-// Blysk potwierdzenia: kolor mowi co, dlugosc mowi jak duzo.
-const FLASH_SET_MS = 320
+// Blysk startu serii z przerwy: tlo licznika na chwile w kolorze, ciemne,
+// zeby napis zostal czytelny. Zapis serii blysku nie ma - patrz [saveSet].
 const FLASH_REST_MS = 320
-const FLASH_DONE_MS = 900
-// Kolory blysku - tlo licznika serii, ciemne, zeby napis zostal czytelny.
-const FLASH_SET = 0x0b4a42
 const FLASH_REST = 0x1d3a66
-const FLASH_DONE = 0x1f6a46
 
 // Strefy tętna. Progi liczy telefon z rocznika (wzór Tanaki), tu są same
 // kolory: chłodne na lekkim wysiłku, ciepłe przy progu, czerwień u sufitu.
@@ -138,6 +134,28 @@ const TON_GAP = 50
  */
 const COLUMN = [VIEW_SETS, VIEW_STATS, VIEW_HEART]
 
+// Ekrany stawiane dopiero przy pierwszym uzyciu - patrz [zbuduj]. Ekran
+// serii, pierscien, komunikat i godzina powstaja od razu.
+const BUDOWA = {
+  pauza: 'budujPauze',
+  [VIEW_STATS]: 'budujCzas',
+  [VIEW_HEART]: 'budujTetno',
+  [VIEW_EDIT]: 'budujEdycje',
+  [VIEW_DONE]: 'budujPodsumowanie',
+  [VIEW_LOG]: 'budujDziennik',
+  [VIEW_FIX]: 'budujPoprawke',
+  [VIEW_GAPS]: 'budujBraki',
+  [VIEW_TONS]: 'budujTonaz',
+  [VIEW_CONTROL]: 'budujSterowanie',
+  [VIEW_START]: 'budujStart'
+}
+// Te stawiamy w ciszy po starcie: gest w gore i w dol z ekranu serii.
+// Reszta jest malo uzywana albo mala i powstaje, gdy jest potrzebna.
+const BUDOWA_W_CISZY = [VIEW_STATS, VIEW_HEART, VIEW_LOG]
+// Odstep prob budowy w ciszy. Inny niz zegary zapisu (ZAPIS_MS), zeby
+// sprawdzenia, ktore puszczaja zapis, nie stawialy przy okazji ekranow.
+const BUDOWA_MS = 450
+
 // Znacznik ciszy po drugiej stronie, odrozniany od zwyklego bledu.
 const TIMEOUT = 'timeout'
 
@@ -228,6 +246,17 @@ const PACZKA = 15
 // CISZA_MS, bo po serii zwykle pada jeszcze zapas - wtedy oba ida jednym
 // poleceniem, a Bluetooth nie pracuje w chwili, w ktorej palec jest na ekranie.
 const WYSYLKA_MS = 2500
+// Najdluzej tyle wysylka czeka na cisze, liczac od pierwszego odlozenia przez
+// dotyk. Kazdy dotyk zaczyna cisze od nowa, wiec klikanie plusa przy ciezarze
+// odkladalo serie bez konca. Liczone od odlozenia, nie od wieku polecenia:
+// zaleglosc z czasu bez lacznosci jest zawsze stara i jej ponowienia szlyby
+// wtedy w srodek klikania.
+const WYSYLKA_MAX_MS = 5000
+// Sufit ponawiania w trakcie treningu. Pilot na telefonie wstaje dzis po kilku
+// sekundach (powiazanie z zegarkiem, autostart), a dwie minuty czekania
+// trzymaly serie na zegarku dlugo po tym, jak telefon znow sluchal. Bez
+// treningu zostaje DRAIN_MAX_MS - wtedy nic nie goni.
+const DRAIN_MAX_TRENING_MS = 15000
 // Ile numerow potwierdzonych serii pamietamy - tyle, ile da sie jeszcze
 // poprawic albo opisac zapasem z ekranu, ktory je pokazuje.
 const ACKED_MAX = 40
@@ -846,6 +875,52 @@ Page({
   },
 
   /**
+   * Wszystko, co nalezy do jednego treningu - od zera.
+   *
+   * Kazda droga do nowego treningu zerowala dotad swoj kawalek: start
+   * z zegarka przerwe i kalorie, koniec treningu tetno, odpowiedz bez
+   * treningu jeszcze co innego. Trening zaczety na telefonie i przejety bez
+   * restartu aplikacji startowal wiec w "przerwie" liczonej od ostatniej
+   * serii poprzedniego, z jego kaloriami, godzina startu i pytaniem o zapas.
+   *
+   * Tozsamosc sesji (numer, znacznik, plan) ustawia ten, kto ja zaklada.
+   */
+  wyczyscTrening() {
+    const s = this.state
+    const teraz = Date.now()
+    s.index = 0
+    s.phase = PHASE_SET
+    s.phaseSince = teraz
+    s.hrLog = []
+    s.hrMin = 0
+    s.hrMax = 0
+    s.hrSum = 0
+    s.hrCnt = 0
+    s.kcalBase = null
+    s.kcal = 0
+    s.burnKcal = 0
+    s.burnAt = 0
+    s.acked = {}
+    s.rirFor = null
+    s.editedFor = null
+    s.wasComplete = false
+    s.firstState = true
+    s.pausedLocal = null
+    s.pauseAsk = false
+    s.logAt = 0
+    s.fix = null
+    s.fixConfirm = false
+    s.startedAt = 0
+    s.sessionSec = 0
+    s.sessionAt = teraz
+    this.restRang = false
+    if (this.koniecTimer) {
+      clearTimeout(this.koniecTimer)
+      this.koniecTimer = null
+    }
+  },
+
+  /**
    * Wibracja zdarzeń: jedno ciągłe szarpnięcie. Zapis serii ma swoją,
    * podwójną ([buzzPara]) - to najczęstsze zdarzenie i ma się dać odróżnić
    * od końca przerwy bez patrzenia na ekran.
@@ -1075,6 +1150,8 @@ Page({
     }
     // Po powrocie z pamieci zegarek wie, gdzie stoi - telefon nie przestawia.
     this.send('STATE', {}, !wrocil)
+    // Sasiedzi ekranu serii - w ciszy, gdy pierwszy ekran juz stoi.
+    this.planujBudowe()
   },
 
   onDestroy() {
@@ -1090,6 +1167,12 @@ Page({
     if (this.flashTimer) clearTimeout(this.flashTimer)
     if (this.paraTimer) clearTimeout(this.paraTimer)
     if (this.lukTimer) clearTimeout(this.lukTimer)
+    // Reszta zegarow tez: zapisy zrobione wyzej wprost, a wysylka i dotkniecie
+    // pola odpalone po zniszczeniu strony siegalyby do skasowanych widgetow.
+    ;['drainTimer', 'kolejkaTimer', 'pamiecTimer', 'fixTimer', 'klikTimer', 'budowaTimer'].forEach((k) => {
+      if (this[k]) clearTimeout(this[k])
+      this[k] = null
+    })
     this.nameRun = -1
     if (this.heart && this.onHeart) this.heart.offCurrentChange(this.onHeart)
     if (this.calorie && this.onCalorie) this.calorie.offChange(this.onCalorie)
@@ -1257,7 +1340,7 @@ Page({
   /** Jedno tyknięcie na sekundę, odświeżające wyłącznie napisy z czasem. */
   startClock() {
     const tick = () => {
-      if (this.state.built && !this.state.message) {
+      if (this.state.built && !this.zakryte()) {
         if (COLUMN.indexOf(this.state.view) >= 0) this.paintWallClock()
         if (this.state.view === VIEW_SETS) this.paintClock()
         else if (this.state.view === VIEW_STATS) this.paintStats()
@@ -1379,8 +1462,23 @@ Page({
 
   // ---- Budowa, raz -------------------------------------------------------
 
+  /**
+   * Nowy widget. Swiezo utworzony stoi na ekranie, wiec [setVisible] wie
+   * o tym od razu: pokazanie go nic nie kosztuje, schowanie - jeden zapis.
+   *
+   * Dotad wiele widgetow chowano zaraz przy tworzeniu, a [applyVisibility]
+   * pokazywalo je w tej samej chwili z powrotem - dwa zapisy na kazdy widget
+   * pierwszego ekranu, a przy innych jeszcze trzeci, bo nie znaly swojej
+   * widocznosci. Po budowie i tak zawsze idzie [applyVisibility].
+   */
+  stworz(typ, props) {
+    const widget = hmUI.createWidget(typ, props)
+    widget.widoczny = true
+    return widget
+  },
+
   text(x, y, w, h, size, color, style, align) {
-    return hmUI.createWidget(hmUI.widget.TEXT, {
+    return this.stworz(hmUI.widget.TEXT, {
       x: px(x), y: px(y), w: px(w), h: px(h),
       color: color,
       text_size: px(size),
@@ -1397,7 +1495,7 @@ Page({
       x: px(x), y: px(y), w: px(w), h: px(h), radius: px(radius), color: color
     }
     if (angle) props.angle = angle
-    return hmUI.createWidget(hmUI.widget.FILL_RECT, props)
+    return this.stworz(hmUI.widget.FILL_RECT, props)
   },
 
   /**
@@ -1504,7 +1602,7 @@ Page({
       normal_color: color,
       press_color: ACCENT
     }
-    const widget = hmUI.createWidget(
+    const widget = this.stworz(
       hmUI.widget.BUTTON,
       Object.assign({
         click_func: () => {
@@ -1548,6 +1646,7 @@ Page({
   visibleButtons() {
     const w = this.w
     if (!w) return []
+    if (!this.zakryte() && this.zbuduj(this.state.view)) this.applyVisibility()
     if (this.state.message) return [w.retry]
     if (this.state.pauseAsk) return [w.pauseGo, w.pauseBack]
     switch (this.state.view) {
@@ -1568,8 +1667,14 @@ Page({
     }
   },
 
+  /**
+   * Od razu tylko to, co stoi na pierwszym ekranie: pierscien, komunikat,
+   * godzina i ekran serii. Reszte stawia [zbuduj].
+   */
   buildWidgets() {
     const w = {}
+    this.w = w
+    this.zbudowane = {}
 
     // ---- Pierścień serii ----
     // Pierwszy, żeby leżał pod wszystkim innym. Na serii odcinek na serię:
@@ -1577,32 +1682,16 @@ Page({
     // łuki - szary cały i bursztynowy, który kurczy się razem z odliczaniem.
     w.ring = []
     for (let i = 0; i < RING_MAX; i++) {
-      const arc = hmUI.createWidget(hmUI.widget.ARC, {
+      const arc = this.stworz(hmUI.widget.ARC, {
         x: px(RING_XY), y: px(RING_XY), w: px(RING_WH), h: px(RING_WH),
         start_angle: -90, end_angle: -90, color: RING_TODO, line_width: px(RING_LINE)
       })
-      arc.setProperty(hmUI.prop.VISIBLE, false)
-      arc.widoczny = false
       arc.luk = { start_angle: -90, end_angle: -90, color: RING_TODO }
       w.ring.push(arc)
     }
 
     w.message = this.text(60, 170, 360, 140, 30, DIM)
 
-    // ---- Pytanie o wznowienie ----
-    // Wstrzymany trening dalej przyjmował serie: czas stał, a serie szły
-    // do dziennika, jakby nic się nie stało. Seria we wstrzymanym treningu
-    // to prawie zawsze zapomniane wznowienie, więc zamiast niej pada pytanie.
-    w.pauseTitle = this.text(90, 110, 300, 40, 30, AMBER, hmUI.text_style.NONE)
-    w.pauseSub = this.text(90, 152, 300, 60, 20, DIM)
-    w.pauseGo = this.button(110, 230, 260, 84, 28, 'WZNÓW', GREEN, () => this.zapytajOWznowienie(true))
-    // Wyjście bez wznawiania - przycisk drugorzędny, w kolorze bocznych,
-    // żeby wzrok trafiał najpierw w WZNÓW.
-    w.pauseBack = this.button(150, 326, 180, 60, 22, 'Wróć', SIDE_COLOR, () => this.zapytajOWznowienie(false))
-    ;[w.pauseTitle, w.pauseSub, w.pauseGo, w.pauseBack].forEach((x) => {
-      x.setProperty(hmUI.prop.VISIBLE, false)
-      x.widoczny = false
-    })
     w.retry = this.button(140, 330, 200, 72, 26, 'Odśwież', GREY, () => {
       this.setMessage('Łączę...')
       this.send('STATE', {}, true)
@@ -1647,7 +1736,7 @@ Page({
     w.restNext = this.text(110, 268, 260, 24, 16, DIM, hmUI.text_style.NONE)
     w.timer = this.text(150, 288, 180, 46, 36, ACCENT, hmUI.text_style.NONE)
     // Ciężar i powtórzenia w pigułce - ta sama, co w aplikacji.
-    w.loadBg = hmUI.createWidget(hmUI.widget.FILL_RECT, {
+    w.loadBg = this.stworz(hmUI.widget.FILL_RECT, {
       x: px(140), y: px(342), w: px(200), h: px(44), radius: px(22), color: SIDE_COLOR
     })
     w.load = this.text(140, 342, 200, 44, 21, FG, hmUI.text_style.NONE)
@@ -1667,8 +1756,6 @@ Page({
     // pod przyciskami, i te zasłaniały je w połowie.
     w.rirAsk = this.text(100, 294, 280, 30, 19, FG, hmUI.text_style.NONE)
     this.setText(w.rirAsk, 'ile powtórzeń zostało?')
-    w.rirAsk.setProperty(hmUI.prop.VISIBLE, false)
-    w.rirAsk.widoczny = false
     w.rirRow = []
     const etykiety = ['0', '1', '2', '3+']
     for (let i = 0; i < 4; i++) {
@@ -1676,10 +1763,74 @@ Page({
         RIR_X0 + i * (RIR_W + RIR_GAP), RIR_Y, RIR_W, RIR_H, 28,
         etykiety[i], SIDE_COLOR, () => this.setRir(i)
       )
-      btn.setProperty(hmUI.prop.VISIBLE, false)
       w.rirRow.push(btn)
     }
 
+    this.state.built = true
+    this.setText(w.hrIcon, '♥')
+    this.paintHeartValue()
+  },
+
+  /**
+   * Ekran budowany przy pierwszym uzyciu. Zwraca, czy wlasnie powstal.
+   *
+   * Zgaszenie ekranu ubija aplikacje, wiec budowa szla przy kazdym
+   * podniesieniu nadgarstka - i budowala wszystkie jedenascie ekranow naraz:
+   * 257 widgetow i 338 zapisow do nich (zmierzone na zaslepkach), zanim
+   * pokazal sie pierwszy. Od razu potrzebny jest tylko ekran serii; reszta
+   * dochodzi, gdy pierwszy raz sie na nia wchodzi, a najblizsi sasiedzi
+   * w ciszy po starcie ([planujBudowe]).
+   *
+   * Nowe widgety leza nad starszymi, ale ekrany nigdy nie stoja dwa naraz,
+   * a pierscien powstaje pierwszy i zostaje pod wszystkim.
+   */
+  zbuduj(co) {
+    const nazwa = BUDOWA[co]
+    if (!nazwa || !this.w) return false
+    const z = this.zbudowane || (this.zbudowane = {})
+    if (z[co]) return false
+    z[co] = true
+    this[nazwa](this.w)
+    return true
+  },
+
+  /** Wszystkie ekrany naraz - dla sprawdzen, ktore musza widziec kazdy widget. */
+  zbudujWszystko() {
+    Object.keys(BUDOWA).forEach((co) => this.zbuduj(co))
+    this.applyVisibility()
+  },
+
+  /**
+   * Sasiedzi ekranu serii, budowani po jednym w ciszy po starcie - zeby
+   * pierwszy gest w gore albo w dol nie czekal na budowe ekranu.
+   */
+  planujBudowe() {
+    if (this.budowaTimer) return
+    this.budowaTimer = setTimeout(() => {
+      this.budowaTimer = null
+      const z = this.zbudowane || {}
+      const co = BUDOWA_W_CISZY.filter((v) => !z[v])[0]
+      if (co === undefined || !this.w) return
+      // Palec pracuje - budowa poczeka, tak jak zapis do pamieci.
+      if (!this.zajeteRysowaniem() && this.zbuduj(co)) this.applyVisibility()
+      this.planujBudowe()
+    }, BUDOWA_MS)
+  },
+
+  budujPauze(w) {
+    // ---- Pytanie o wznowienie ----
+    // Wstrzymany trening dalej przyjmował serie: czas stał, a serie szły
+    // do dziennika, jakby nic się nie stało. Seria we wstrzymanym treningu
+    // to prawie zawsze zapomniane wznowienie, więc zamiast niej pada pytanie.
+    w.pauseTitle = this.text(90, 110, 300, 40, 30, AMBER, hmUI.text_style.NONE)
+    w.pauseSub = this.text(90, 152, 300, 60, 20, DIM)
+    w.pauseGo = this.button(110, 230, 260, 84, 28, 'WZNÓW', GREEN, () => this.zapytajOWznowienie(true))
+    // Wyjście bez wznawiania - przycisk drugorzędny, w kolorze bocznych,
+    // żeby wzrok trafiał najpierw w WZNÓW.
+    w.pauseBack = this.button(150, 326, 180, 60, 22, 'Wróć', SIDE_COLOR, () => this.zapytajOWznowienie(false))
+  },
+
+  budujCzas(w) {
     // ---- Widok: czas treningu ----
     //
     // Duży czas, pod nim trzy wiersze z ikoną w kółku: kalorie, serie,
@@ -1700,7 +1851,7 @@ Page({
     w.statRows = []
     ;[['kcal', 196], ['serie', 266], ['ton', 336]].forEach(([nazwa, y]) => {
       const src = 'stat-' + nazwa + '.png'
-      const ikona = hmUI.createWidget(hmUI.widget.IMG, {
+      const ikona = this.stworz(hmUI.widget.IMG, {
         x: px(96), y: px(y + (STAT_ROW_H - STAT_ICON) / 2), src: src
       })
       const liczba = this.text(166, y, 120, STAT_ROW_H, STAT_NUM_SIZE, FG,
@@ -1717,19 +1868,19 @@ Page({
     w.statVolume = w.statRows[2].liczba
     w.statVolumeLabel = w.statRows[2].podpis
     w.statSync = this.text(90, 404, 300, 28, 17, DIM, hmUI.text_style.NONE)
+  },
 
+  budujTetno(w) {
     // ---- Widok: tętno ----
     //
     // Strefa na łuku u góry tarczy, liczba z sercem, pod nią słupki
     // w kolorach stref i zakres z całej sesji.
     w.heartZones = []
     for (let i = 0; i < 5; i++) {
-      const arc = hmUI.createWidget(hmUI.widget.ARC, {
+      const arc = this.stworz(hmUI.widget.ARC, {
         x: px(RING_XY), y: px(RING_XY), w: px(RING_WH), h: px(RING_WH),
         start_angle: 0, end_angle: 0, color: GREY, line_width: px(RING_LINE)
       })
-      arc.setProperty(hmUI.prop.VISIBLE, false)
-      arc.widoczny = false
       arc.luk = {}
       w.heartZones.push(arc)
     }
@@ -1740,11 +1891,10 @@ Page({
     w.heartUnit = this.text(140, 196, 200, 24, 16, DIM, hmUI.text_style.NONE)
     w.bars = []
     for (let i = 0; i < BARS; i++) {
-      const bar = hmUI.createWidget(hmUI.widget.FILL_RECT, {
+      const bar = this.stworz(hmUI.widget.FILL_RECT, {
         x: px(BAR_X0 + i * (BAR_W + BAR_GAP)), y: px(BAR_BASE - 4),
         w: px(BAR_W), h: px(4), radius: px(3), color: HEART
       })
-      bar.setProperty(hmUI.prop.VISIBLE, false)
       w.bars.push(bar)
     }
     const szerWykresu = BARS * (BAR_W + BAR_GAP) - BAR_GAP
@@ -1752,7 +1902,9 @@ Page({
     w.heartAxisL = this.text(BAR_X0, BAR_BASE + 8, 140, 22, 14, DIM, hmUI.text_style.NONE, hmUI.align.LEFT)
     w.heartAxisR = this.text(BAR_X0 + szerWykresu - 140, BAR_BASE + 8, 140, 22, 14, DIM, hmUI.text_style.NONE, hmUI.align.RIGHT)
     w.heartRange = this.text(80, 392, 320, 30, 18, FG, hmUI.text_style.NONE)
+  },
 
+  budujEdycje(w) {
     // ---- Widok: ciężar i powtórzenia ----
     //
     // Dwie karty, każda z okrągłym minusem i plusem. Blok kart stoi na
@@ -1792,7 +1944,9 @@ Page({
     // Bez przycisków od serii. Dokładanie serii robi się na ekranie ćwiczenia,
     // a kasowanie - w poprawce konkretnej serii, gdzie widać, którą się rusza.
     // Tutaj ustawia się ciężar i powtórzenia, i tyle.
+  },
 
+  budujPodsumowanie(w) {
     // ---- Widok: podsumowanie ----
     // Jedna linijka, bez zawijania. Lista nazw mieszkała tu wcześniej
     // i przy pięciu pominięciach rozpychała się na trzy wiersze, wchodząc
@@ -1823,7 +1977,9 @@ Page({
       () => this.showView(VIEW_SETS))
     w.doneNext = this.text(110, 386, 260, 24, 16, ACCENT, hmUI.text_style.NONE)
     w.doneHint = this.text(105, 410, 270, 22, 15, DIM, hmUI.text_style.NONE)
+  },
 
+  budujDziennik(w) {
     // ---- Widok: zapisane serie ----
     //
     // Tabela: numer, ciężar, powtórzenia, zapas - każde w swojej kolumnie,
@@ -1846,25 +2002,21 @@ Page({
       const row = this.rect(LOG_X, y, LOG_W, LOG_ROW_H, 12, 0x000000)
       const otworz = () => this.openFix(i)
       this.sledzPalec(row, otworz)
-      row.setProperty(hmUI.prop.VISIBLE, false)
-      row.widoczny = false
       w.logRows.push(row)
       const line = this.rect(LOG_X, y, LOG_W, 1, 0, GREY)
-      line.setProperty(hmUI.prop.VISIBLE, false)
-      line.widoczny = false
       w.logLines.push(line)
       const cells = LOG_COLS.map(([x, szer], k) => {
         const c = this.text(x, y, szer, LOG_ROW_H, k === 3 ? 18 : 24,
           k === 0 ? ACCENT : FG, hmUI.text_style.NONE)
         this.sledzPalec(c, otworz)
-        c.setProperty(hmUI.prop.VISIBLE, false)
-        c.widoczny = false
         return c
       })
       w.logCells.push(cells)
     }
     w.logHint = this.text(110, 382, 260, 26, 14, DIM, hmUI.text_style.NONE)
+  },
 
+  budujPoprawke(w) {
     // ---- Widok: poprawka serii ----
     //
     // Dwie kolumny: plus nad liczbą, minus pod nią. Ciężar po lewej,
@@ -1904,7 +2056,6 @@ Page({
       const btn = this.button(
         100 + i * 72, 316, 64, 50, 20, zapasy[i], SIDE_COLOR, () => this.fixSetRir(i)
       )
-      btn.setProperty(hmUI.prop.VISIBLE, false)
       w.fixRirRow.push(btn)
     }
 
@@ -1913,7 +2064,9 @@ Page({
     w.fixDelete = this.button(104, 374, 132, 58, 19, 'USUŃ', 0x3a1f1f, () => this.fixDelete())
     this.setBtn(w.fixDelete, { color: RED })
     w.fixSave = this.button(244, 374, 132, 58, 19, 'ZAPISZ', GREEN, () => this.saveFix())
+  },
 
+  budujBraki(w) {
     // ---- Widok: co pominięte ----
     w.gapsTitle = this.text(70, 30, 340, 36, 24, FG, hmUI.text_style.NONE)
     w.gapsSub = this.text(70, 66, 340, 28, 18, DIM, hmUI.text_style.NONE)
@@ -1922,11 +2075,12 @@ Page({
     w.gapsRows = []
     for (let i = 0; i < GAP_ROWS; i++) {
       const row = this.button(70, 100 + i * 68, 340, 62, 22, '', 0x1c2127, () => this.openGap(i))
-      row.setProperty(hmUI.prop.VISIBLE, false)
       w.gapsRows.push(row)
     }
     w.gapsHint = this.text(90, 390, 300, 30, 17, DIM, hmUI.text_style.NONE)
+  },
 
+  budujTonaz(w) {
     // ---- Widok: ćwiczenia po treningu ----
     //
     // Każde ćwiczenie planu: nazwa, tonaż po prawej i kropka na każdą
@@ -1945,14 +2099,14 @@ Page({
       for (let j = 0; j < TON_DOTS; j++) {
         const d = this.rect(82 + j * 15, y + 33, 10, 10, 5, GREY)
         d.barwa = GREY
-        d.setProperty(hmUI.prop.VISIBLE, false)
-        d.widoczny = false
         kropki.push(d)
       }
       w.tonDots.push(kropki)
     }
     w.tonHint = this.text(120, 400, 240, 26, 15, DIM, hmUI.text_style.NONE)
+  },
 
+  budujSterowanie(w) {
     // ---- Widok: sterowanie ----
     // Dwa przyciski zamiast trzech. Pomijanie ćwiczenia stąd zniknęło:
     // do następnego przechodzi się strzałką z boku tarczy, a niezrobione
@@ -1962,20 +2116,16 @@ Page({
     w.ctrlPause = this.button(96, 166, 288, 84, 27, 'WSTRZYMAJ', 0x3a2a12, () => { this.togglePause() })
     w.ctrlEnd = this.button(96, 266, 288, 84, 27, 'ZAKOŃCZ', GREEN, () => { this.showView(VIEW_DONE) })
     w.ctrlHint = this.text(110, 372, 260, 30, 16, DIM)
+  },
 
+  budujStart(w) {
     // ---- Widok: start treningu ----
     w.startTitle = this.text(70, 44, 340, 44, 28, DIM)
     w.units = []
     for (let i = 0; i < 4; i++) {
       const btn = this.button(70, 104 + i * 80, 340, 72, 26, '', GREY, () => { this.startUnit(i) })
-      btn.setProperty(hmUI.prop.VISIBLE, false)
       w.units.push(btn)
     }
-
-    this.w = w
-    this.state.built = true
-    this.setText(w.hrIcon, '♥')
-    this.paintHeartValue()
   },
 
   // ---- Widoczność i przejścia --------------------------------------------
@@ -2052,9 +2202,26 @@ Page({
     if (text) this.setText(this.w.message, text)
   },
 
+  /**
+   * Czy ekran zaslania komunikat albo pytanie o wznowienie.
+   *
+   * Pod zaslona nic nie moze sie pokazac. Liczyl sie dotad sam komunikat,
+   * wiec tykniecie zegara w przerwie odslanialo bursztynowy luk na pytaniu
+   * "Czy chcesz wznowic trening?", a odczyt kalorii - stan wysylki.
+   */
+  zakryte() {
+    return !!(this.state.message || this.state.pauseAsk)
+  },
+
   applyVisibility() {
     const w = this.w
     if (!w) return
+    // Ekran, ktory zaraz stanie, musi juz istniec - patrz [zbuduj].
+    // Pod komunikatem nic nie stoi, wiec nic nie trzeba stawiac.
+    if (this.state.pauseAsk && !this.state.message) this.zbuduj('pauza')
+    if (!this.zakryte()) this.zbuduj(this.state.view)
+    // Ekrany jeszcze niezbudowane nie maja swoich tablic widgetow.
+    const lista = (x) => x || []
     const msg = !!this.state.message
     // Pytanie o wznowienie zasłania każdy ekran, tak jak komunikat.
     const ask = !msg && !!this.state.pauseAsk
@@ -2088,34 +2255,37 @@ Page({
     ;[w.count, w.timer].forEach((x) => this.setVisible(x, sets && !resting))
     ;[w.restTime, w.restNext].forEach((x) => this.setVisible(x, resting))
     ;[w.loadBg, w.load, w.exPos].forEach((x) => this.setVisible(x, sets && !pytamy))
-    ;[w.rirAsk].concat(w.rirRow).forEach((x) => this.setVisible(x, pytamy))
+    ;[w.rirAsk].concat(lista(w.rirRow)).forEach((x) => this.setVisible(x, pytamy))
     const luki = sets ? this.ringCount() : 0
-    w.ring.forEach((arc, i) => this.setVisible(arc, i < luki))
+    lista(w.ring).forEach((arc, i) => this.setVisible(arc, i < luki))
     ;[w.statTime, w.statTimeLabel, w.statLine, w.statSets, w.statSetsLabel,
       w.statKcal, w.statKcalLabel, w.statVolume, w.statVolumeLabel]
-      .concat(w.statIcons)
+      .concat(lista(w.statIcons))
       .forEach((x) => this.setVisible(x, stats))
     // Stan wysyłki tylko wtedy, gdy coś czeka.
     this.setVisible(w.statSync, stats && this.czeka() > 0)
     ;[w.heartLabel, w.heartValue, w.heartIcon, w.heartUnit, w.heartAxis,
       w.heartAxisL, w.heartAxisR, w.heartRange]
-      .concat(w.heartZones)
+      .concat(lista(w.heartZones))
       .forEach((x) => this.setVisible(x, heart))
     const samples = this.state.hrLog.length
-    w.bars.forEach((bar, i) => this.setVisible(bar, heart && i < samples))
+    lista(w.bars).forEach((bar, i) => this.setVisible(bar, heart && i < samples))
     ;[w.editName, w.editCardW, w.wLabel, w.wMinus, w.wValue, w.wPlus,
       w.editCardR, w.rLabel, w.rMinus, w.rValue, w.rPlus, w.editHint]
       .forEach((x) => this.setVisible(x, edit))
     ;[w.doneTitle, w.doneTime, w.doneTimeL, w.doneSets, w.doneSetsL, w.doneTon,
       w.doneTonL, w.doneKcal, w.doneKcalL, w.doneSkip, w.doneBtn, w.doneBack,
-      w.doneHint, w.doneNext].concat(w.doneTiles).forEach((x) => this.setVisible(x, done))
+      w.doneHint, w.doneNext].concat(lista(w.doneTiles)).forEach((x) => this.setVisible(x, done))
     const gaps = !hide && view === VIEW_GAPS
     const log = !hide && view === VIEW_LOG
     const fix = !hide && view === VIEW_FIX
-    ;[w.logTitle, w.logSub, w.logHint].concat(w.logHead).forEach((x) => this.setVisible(x, log))
-    const wiersze = this.logRows()
-    const odWiersza = this.logFrom()
-    w.logRows.forEach((row, i) => {
+    ;[w.logTitle, w.logSub, w.logHint].concat(lista(w.logHead)).forEach((x) => this.setVisible(x, log))
+    // Wiersze dziennika, tonazu i brakow licza sie tylko dla ekranu, ktory
+    // stoi. Liczone dotad przy kazdym nacisnieciu, dla wszystkich trzech naraz,
+    // choc poza swoim ekranem i tak sa schowane.
+    const wiersze = log ? this.logRows() : []
+    const odWiersza = log ? this.logFrom() : 0
+    lista(w.logRows).forEach((row, i) => {
       const jest = log && odWiersza + i < wiersze.length
       this.setVisible(row, jest)
       this.setVisible(w.logLines[i], jest)
@@ -2124,24 +2294,24 @@ Page({
     ;[w.fixName, w.fixTitleBg, w.fixDivider, w.fixTitle, w.fixWLabel, w.fixWMinus, w.fixWValue, w.fixWPlus,
       w.fixRLabel, w.fixRMinus, w.fixRValue, w.fixRPlus,
       w.fixRirLabel, w.fixSave, w.fixDelete].forEach((x) => this.setVisible(x, fix))
-    w.fixRirRow.forEach((x) => this.setVisible(x, fix))
+    lista(w.fixRirRow).forEach((x) => this.setVisible(x, fix))
     ;[w.gapsTitle, w.gapsSub, w.gapsHint].forEach((x) => this.setVisible(x, gaps))
     ;[w.tonTitle, w.tonSub, w.tonHint].forEach((x) => this.setVisible(x, tons))
-    const wTon = this.tonShown()
-    w.tonRows.forEach((row, i) => {
+    const wTon = tons ? this.tonShown() : []
+    lista(w.tonRows).forEach((row, i) => {
       const r = tons ? wTon[i] : null
       this.setVisible(row, !!r)
       this.setVisible(w.tonVals[i], !!r && !r.more)
       const ile = r && !r.more ? this.tonDotCount(r) : 0
       w.tonDots[i].forEach((d, j) => this.setVisible(d, j < ile))
     })
-    const rows = this.gapsRows()
-    w.gapsRows.forEach((row, i) => this.setVisible(row, gaps && i < rows.length))
+    const rows = gaps ? this.gapsRows() : []
+    lista(w.gapsRows).forEach((row, i) => this.setVisible(row, gaps && i < rows.length))
     ;[w.ctrlTime, w.ctrlState, w.ctrlPause, w.ctrlEnd, w.ctrlHint]
       .forEach((x) => this.setVisible(x, ctrl))
     this.setVisible(w.startTitle, start)
     const units = this.state.units || []
-    w.units.forEach((btn, i) => this.setVisible(btn, start && i < units.length))
+    lista(w.units).forEach((btn, i) => this.setVisible(btn, start && i < units.length))
   },
 
   // ---- Stan lokalny ------------------------------------------------------
@@ -2179,7 +2349,8 @@ Page({
         entries: (e.entries || []).map((w) => ({
           id: w.id, ref: w.ref, weight: w.weight, reps: w.reps,
           rir: w.rir === undefined || w.rir === null ? -1 : w.rir,
-          warmup: !!w.warmup
+          warmup: !!w.warmup,
+          doneAt: w.doneAt
         }))
       }
     })
@@ -2188,7 +2359,7 @@ Page({
       const p = poz.p || {}
       // Zaleglosc z innego treningu nie nalezy do tego, ktory widac.
       if (p.sid && sid && String(p.sid) !== String(sid)) return
-      this.nalozOp(ex, poz.m, p, poz.cid, null, true)
+      this.nalozOp(ex, poz.m, p, poz.cid, null)
     })
 
     let sets = 0
@@ -2231,9 +2402,8 @@ Page({
    *
    * @param ex mapa id cwiczenia -> { done, entries }
    * @param setId numer od telefonu, gdy polecenie SET jest juz potwierdzone
-   * @param czeka czy seria jeszcze nie doszla - wiersz dziennika to pokazuje
    */
-  nalozOp(ex, m, p, cid, setId, czeka) {
+  nalozOp(ex, m, p, cid, setId) {
     const znajdz = () => {
       for (const id in ex) {
         const lista = ex[id].entries
@@ -2249,6 +2419,21 @@ Page({
     if (m === 'SET') {
       const e = ex[p.exerciseId]
       if (!e) return
+      // Ta sama seria juz jest - po numerze albo po godzinie zapisu. Telefon
+      // wykonal polecenie, a odpowiedz zginela albo jeszcze leci, wiec ono
+      // dalej czeka w kolejce - a pelny stan od telefonu niesie juz te serie.
+      // Dopisana drugi raz liczyla sie podwojnie: licznik przeskakiwal na
+      // nastepne cwiczenie przed ostatnia seria, podsumowanie zamykalo trening
+      // z seria, ktorej nie bylo, a spoznione potwierdzenie dopisywalo ja
+      // do stanu na stale.
+      const juz = e.entries.filter((w) => (setId && w.id === setId) ||
+        (p.doneAt && w.doneAt === p.doneAt))[0]
+      if (juz) {
+        if (setId && !juz.id) juz.id = setId
+        // Dalsze polecenia kolejki wskazuja te serie znacznikiem SET.
+        if (!juz.ref) juz.ref = cid
+        return
+      }
       const w = {
         weight: p.weight, reps: p.reps,
         rir: p.rir === undefined || p.rir === null ? -1 : p.rir,
@@ -2256,7 +2441,9 @@ Page({
       }
       if (setId) w.id = setId
       else w.ref = cid
-      if (czeka) w.czeka = true
+      // Godzina zapisu jest tozsamoscia serii - po niej poznajemy ja w stanie
+      // od telefonu, zanim dojdzie potwierdzenie z numerem.
+      if (p.doneAt) w.doneAt = p.doneAt
       e.entries.push(w)
       e.done += 1
       return
@@ -2313,7 +2500,7 @@ Page({
       if (!e.entries) e.entries = []
       ex[e.id] = e
     })
-    this.nalozOp(ex, poz.m, p, poz.cid, setId, false)
+    this.nalozOp(ex, poz.m, p, poz.cid, setId)
     this.zmienione()
   },
 
@@ -2336,6 +2523,22 @@ Page({
       n += 1
     })
     return n
+  },
+
+  /**
+   * Czy trening ze stanu od telefonu zakonczylismy juz tutaj - po numerze albo
+   * po znaczniku zegarka, bo FINISH niesie ten, ktory sesja miala w chwili
+   * zakonczenia.
+   */
+  zakonczonyTutaj(data) {
+    const numer = data.sessionId !== undefined && data.sessionId !== null ? String(data.sessionId) : ''
+    const znacznik = data.localId ? String(data.localId) : ''
+    if (!numer && !znacznik) return false
+    return (this.state.outbox || []).some((x) => {
+      if (x.m !== 'FINISH' || !x.p || x.p.sid === undefined || x.p.sid === null) return false
+      const sid = String(x.p.sid)
+      return sid === numer || sid === znacznik
+    })
   },
 
   /** Czy w kolejce czeka cokolwiek dla tej sesji. */
@@ -2459,7 +2662,7 @@ Page({
    */
   paintRing() {
     const w = this.w
-    if (!w || !w.ring || this.state.view !== VIEW_SETS) return
+    if (!w || !w.ring || this.state.view !== VIEW_SETS || this.zakryte()) return
     const ex = this.current()
     if (this.resting()) {
       // Łuk ubywa po jednym stopniu, na własnym zegarze (patrz [planujLuk]).
@@ -2509,9 +2712,12 @@ Page({
     // Zapis sprzed tej zmiany trzymal tu sam numer cwiczenia.
     if (typeof r !== 'object') {
       this.queue('RIR', { exerciseId: r, rir: value })
+      this.wyslijZaraz()
       return
     }
     this.opiszSerie(r.ref, r.ex, { rir: value })
+    // Zapas zamyka serie - leci od razu, razem z nia, gdy jeszcze czekala.
+    this.wyslijZaraz()
     // Zapas do ostatniej serii planu - to byla ostatnia rzecz przed koncem.
     if (this.koniecTimer) this.pokazKoniec()
   },
@@ -2655,7 +2861,7 @@ Page({
     const w = this.w
     if (!w || !w.statSync) return
     const n = this.czeka()
-    this.setVisible(w.statSync, n > 0 && !this.state.message && this.state.view === VIEW_STATS)
+    this.setVisible(w.statSync, n > 0 && !this.zakryte() && this.state.view === VIEW_STATS)
     if (!n) return
     this.setText(w.statSync, this.syncText())
     this.kolor(w.statSync, n ? (this.state.offline ? AMBER : PENDING) : DIM)
@@ -2701,6 +2907,9 @@ Page({
   paint() {
     if (!this.state.built || this.state.message) return
     if (!this.state.data && this.state.view !== VIEW_START) return
+    // Swiezo zbudowany ekran stoi caly widoczny - widocznosc ustawia
+    // [applyVisibility], zanim cokolwiek sie na nim namaluje.
+    if (!this.zakryte() && this.zbuduj(this.state.view)) this.applyVisibility()
     switch (this.state.view) {
       case VIEW_SETS: this.paintSets(); break
       case VIEW_EDIT: this.paintEdit(); break
@@ -2886,6 +3095,7 @@ Page({
 
   paintStats() {
     const w = this.w
+    if (!w.statRows) return
     const data = this.state.data || {}
     // Tak samo jak zegar obok - z decyzja zegarka, ktora jeszcze czeka na
     // telefon. Sam `data.paused` mowil "CZAS TRENINGU" nad stojacym czasem.
@@ -3006,7 +3216,7 @@ Page({
     // ekranie, którego nie widać, to praca za darmo na wątku, którego
     // potrzebują przyciski.
     const widac = this.state.view === VIEW_SETS || this.state.view === VIEW_HEART
-    if (!widac || this.state.message) return
+    if (!widac || this.zakryte()) return
     const value = this.state.hr > 0 ? String(this.state.hr) : '--'
     const kolor = this.hrColor(this.state.hr)
     // Tetno przychodzi co sekunde przez caly trening. Kolor i polozenie
@@ -3045,6 +3255,7 @@ Page({
    */
   paintHeartTop() {
     const w = this.w
+    if (!w.heartZones) return
     const bpm = this.state.hr
     const value = bpm > 0 ? String(bpm) : '--'
     const strefa = this.hrZone(bpm)
@@ -3077,6 +3288,10 @@ Page({
   paintHeart() {
     const w = this.w
     const log = this.state.hrLog
+    // Ekran jeszcze niezbudowany - nie ma czego malowac (patrz [zbuduj]).
+    if (!w.bars) return
+    // Slupki przelaczaja widocznosc same - pod zaslona wyszlyby na wierzch.
+    if (this.zakryte()) return
     this.paintHeartTop()
     this.setText(w.heartUnit, 'uderzeń na minutę')
 
@@ -3142,6 +3357,7 @@ Page({
 
   paintEdit() {
     const w = this.w
+    if (!w.editName) return
     const ex = this.current()
     if (!ex) return
     this.setText(w.editName, ex.name)
@@ -3153,6 +3369,7 @@ Page({
 
   paintDone() {
     const w = this.w
+    if (!w.doneTitle) return
     const data = this.state.data || {}
     const totals = data.totals || {}
     this.setText(w.doneTitle, 'Podsumowanie')
@@ -3263,6 +3480,7 @@ Page({
 
   paintLog() {
     const w = this.w
+    if (!w.logRows) return
     const ex = this.current()
     if (!ex) return
     this.setText(w.logTitle, ex.name)
@@ -3329,6 +3547,7 @@ Page({
 
   paintFix() {
     const w = this.w
+    if (!w.fixRirRow) return
     const fix = this.state.fix
     const ex = this.current()
     if (!fix || !ex) return
@@ -3532,6 +3751,7 @@ Page({
 
   paintTons() {
     const w = this.w
+    if (!w.tonRows) return
     const suma = this.tonRows().reduce((n, r) => n + r.ton, 0)
     const wiersze = this.tonShown()
     this.setText(w.tonTitle, 'Ćwiczenia')
@@ -3571,6 +3791,7 @@ Page({
 
   paintGaps() {
     const w = this.w
+    if (!w.gapsRows) return
     const g = this.gaps()
     this.setText(w.gapsTitle, 'Co pominięte')
     this.setText(w.gapsSub, g.sets + ' ' + this.serie(g.sets) + ' mniej')
@@ -3621,6 +3842,7 @@ Page({
 
   paintStart() {
     const w = this.w
+    if (!w.units) return
     const units = this.state.units || []
     // Zaleglosc wyprzedza nazwe programu: po treningu to wazniejsza
     // wiadomosc niz to, jak nazywa sie plan.
@@ -3674,7 +3896,10 @@ Page({
       this.showView(VIEW_SETS)
       return
     }
-    if (view === VIEW_GAPS) {
+    // Braki nad podsumowaniem i tonaz pod nim to jego czesci - klawisz wraca
+    // do niego. Tonazu tu brakowalo i klawisz spadal na [press]: z listy
+    // cwiczen po treningu przerzucal na serie i zapisywal albo zaczynal serie.
+    if (view === VIEW_GAPS || view === VIEW_TONS) {
       this.showView(VIEW_DONE)
       return
     }
@@ -3787,11 +4012,11 @@ Page({
     this.applyVisibility()
     this.paintSets()
 
-    // Domknięcie całego ćwiczenia dostaje osobny, dłuższy i zielony błysk -
-    // to inny rodzaj wydarzenia niż kolejna seria i ma się tak czuć.
     if (domkniete && !this.state.wasComplete && this.localComplete()) this.zaplanujKoniec()
-    if (domkniete) this.flash(FLASH_DONE, FLASH_DONE_MS)
-    else this.flash(FLASH_SET, FLASH_SET_MS)
+    // Bez blysku. Po zapisie srodek tarczy zajmuje odliczanie przerwy, a licznik
+    // jest schowany - blysk malowal niewidoczny przycisk, dwa razy na serie
+    // (zapis przycisku to jego przerysowanie od nowa), a drugi raz akurat wtedy,
+    // gdy kciuk szuka zapasu. Zapis czuc w nadgarstku ([buzzPara]).
   },
 
   /**
@@ -3967,21 +4192,10 @@ Page({
     // odlozony zapis nie zdazyl, zapis sesji byl juz skasowany i trening
     // na telefonie trwal dalej. Po powrocie zegarek widzial go jako swiezy.
     this.rememberOutboxNow()
+    this.wyczyscTrening()
     this.state.localId = null
     this.state.sessionId = null
     this.state.data = null
-    this.state.acked = {}
-    this.state.wasComplete = false
-    this.state.firstState = true
-    this.state.index = 0
-    this.state.editedFor = null
-    this.state.rirFor = null
-    this.state.pausedLocal = null
-    this.state.hrMin = 0
-    this.state.hrMax = 0
-    this.state.hrSum = 0
-    this.state.hrCnt = 0
-    this.state.startedAt = 0
     this.state.planId = null
     this.forget()
     // Kolejna jednostka od razu, z wlasnych danych. Pytanie telefonu poleci
@@ -4021,6 +4235,7 @@ Page({
     if (tak === undefined) {
       this.state.pauseAsk = true
       this.buzz()
+      this.zbuduj('pauza')
       this.setText(this.w.pauseTitle, 'Wstrzymany')
       this.setText(this.w.pauseSub, 'Czy chcesz wznowić trening?')
       this.applyVisibility()
@@ -4028,9 +4243,14 @@ Page({
     }
     this.state.pauseAsk = false
     if (tak && this.paused()) this.togglePause()
-    if (tak && this.state.view !== VIEW_SETS) this.showView(VIEW_SETS)
-    else this.applyVisibility()
-    if (tak) this.paint()
+    if (tak && this.state.view !== VIEW_SETS) {
+      this.showView(VIEW_SETS)
+      return
+    }
+    this.applyVisibility()
+    // Takze po "nie": pod pytaniem nic sie nie malowalo, a czas, luk
+    // przerwy i tetno przez ten czas sie zmienily.
+    this.paint()
   },
 
   togglePause() {
@@ -4121,16 +4341,8 @@ Page({
     if (!unit) return
     // Nowy trening - odpowiedzi dotyczące poprzedniego już nie wchodzą.
     this.nowyBieg()
-    if (this.koniecTimer) { clearTimeout(this.koniecTimer); this.koniecTimer = null }
+    this.wyczyscTrening()
     this.state.view = VIEW_SETS
-    this.state.phase = PHASE_SET
-    this.state.phaseSince = Date.now()
-    this.state.hrLog = []
-    this.state.kcalBase = null
-    this.state.kcal = 0
-    this.state.burnKcal = 0
-    this.state.burnAt = 0
-    this.state.acked = {}
     // Odmowy licza sie od tego treningu. Poprzednie widac bylo na ekranie
     // wyboru, z ktorego wlasnie ten trening sie zaczyna.
     if (this.state.odrzucone) {
@@ -4156,14 +4368,8 @@ Page({
     this.state.localId = znacznik
     this.state.sessionId = znacznik
     this.state.startedAt = Date.now()
-    this.state.sessionSec = 0
-    this.state.sessionAt = Date.now()
-    this.state.pausedLocal = null
-    this.state.wasComplete = false
+    // Plan jest nasz od pierwszej chwili - nie ma czego czekac od telefonu.
     this.state.firstState = false
-    this.state.index = 0
-    this.state.editedFor = null
-    this.state.rirFor = null
     this.state.data = {
       active: true,
       sessionId: znacznik,
@@ -4278,13 +4484,26 @@ Page({
     // kolejka. Dwa zapisy na jedno nacisniecie to dwa razy za duzo.
     this.rememberOutbox()
     this.zmianaKolejki()
-    // Pilne nie czeka na budzik ustawiony pod cisze po dotyku.
-    if (this.pilne && this.drainTimer && !this.draining) {
+    if (this.pilne) this.wyslijZaraz()
+    else this.scheduleDrain(0)
+    return cid
+  },
+
+  /**
+   * Wysylka od razu: bez czekania na cisze po dotyku i bez budzika, ktory
+   * juz stoi - pod cisze albo pod ponowienie po awarii.
+   *
+   * Dla startu i konca treningu, i dla zapasu powtorzen: ten zamyka serie,
+   * a po nim palec odpoczywa do konca przerwy, wiec czekanie niczego nie
+   * chroni. Seria z zapasem czekala dotad 2,5 s po wyborze zapasu.
+   */
+  wyslijZaraz() {
+    this.pilne = true
+    if (this.drainTimer && !this.draining) {
       clearTimeout(this.drainTimer)
       this.drainTimer = null
     }
     this.scheduleDrain(0)
-    return cid
   },
 
   /**
@@ -4325,6 +4544,7 @@ Page({
     const kolejka = this.state.outbox || []
     if (!kolejka.length) {
       this.drainWait = 0
+      this.odlozonaOd = 0
       this.setOffline(false)
       this.zmianaKolejki()
       return
@@ -4334,11 +4554,18 @@ Page({
     // i rozlozenie odpowiedzi. Puszczana zaraz po nacisnieciu trafiala
     // w nastepne nacisniecie - zapas po serii, plus przy ciezarze - i to
     // ono czekalo. Ekran i tak nie czeka na telefon, wiec nic nie traci.
-    const odDotyku = this.ostatniDotyk ? Date.now() - this.ostatniDotyk : WYSYLKA_MS
+    // Czeka jednak najwyzej WYSYLKA_MAX_MS od pierwszego odlozenia.
+    const teraz = Date.now()
+    const odDotyku = this.ostatniDotyk ? teraz - this.ostatniDotyk : WYSYLKA_MS
     if (!this.pilne && odDotyku < WYSYLKA_MS) {
-      this.scheduleDrain(WYSYLKA_MS - odDotyku)
-      return
+      if (!this.odlozonaOd) this.odlozonaOd = teraz
+      const zostalo = WYSYLKA_MAX_MS - (teraz - this.odlozonaOd)
+      if (zostalo > 0) {
+        this.scheduleDrain(Math.min(WYSYLKA_MS - odDotyku, zostalo))
+        return
+      }
     }
+    this.odlozonaOd = 0
     this.pilne = false
     this.draining = true
     // Cos czeka - choc paczka moze oproznic kolejke jednym zadaniem, jedna
@@ -4397,8 +4624,10 @@ Page({
   /** Telefon milczy - pytamy rzadziej, zamiast dobijać się w kółko. */
   niePoszlo() {
     this.setOffline(true)
+    // W trakcie treningu nizszy sufit - patrz DRAIN_MAX_TRENING_MS.
+    const sufit = this.state.data && this.state.data.active ? DRAIN_MAX_TRENING_MS : DRAIN_MAX_MS
     this.drainWait = Math.min(
-      Math.max(DRAIN_MIN_MS, (this.drainWait || 0) * 2), DRAIN_MAX_MS
+      Math.max(DRAIN_MIN_MS, (this.drainWait || 0) * 2), sufit
     )
     this.scheduleDrain(this.drainWait)
   },
@@ -4503,9 +4732,16 @@ Page({
     }
     // Suma kontrolna: telefon zna serie, ktorych zegarek nie zna - dopisane
     // albo poprawione na telefonie w trakcie treningu. Wtedy raz pelny stan.
+    // Ciezar i zapas tylko od telefonu, ktory je podaje: same serie
+    // i powtorzenia przepuszczaly poprawke ciezaru i zapas wpisany na
+    // telefonie, a takze serie wyslana tuz przed twardym ubiciem aplikacji -
+    // telefon ja mial, zegarek po restarcie juz nie.
     if (stan.sets === undefined) return
     const moje = this.potwierdzoneSerie()
-    if (moje.sets === stan.sets && moje.reps === stan.reps) return
+    const zgodne = moje.sets === stan.sets && moje.reps === stan.reps &&
+      (stan.kg === undefined || moje.kg === stan.kg) &&
+      (stan.rirs === undefined || moje.rirs === stan.rirs)
+    if (zgodne) return
     const teraz = Date.now()
     if (this.pelnyStanAt && teraz - this.pelnyStanAt < 10000) return
     this.pelnyStanAt = teraz
@@ -4516,14 +4752,19 @@ Page({
   potwierdzoneSerie() {
     let sets = 0
     let reps = 0
+    let kg = 0
+    let rirs = 0
     ;((this.state.data && this.state.data.exercises) || []).forEach((e) => {
       ;(e.entries || []).forEach((w) => {
         if (!w.id) return
         sets += 1
         reps += w.reps || 0
+        // Tak jak liczy telefon: setne kilograma, brak zapasu to -1.
+        kg += Math.round((w.weight || 0) * 100)
+        rirs += w.rir === undefined || w.rir === null || w.rir < 0 ? -1 : w.rir
       })
     })
-    return { sets: sets, reps: reps }
+    return { sets: sets, reps: reps, kg: kg, rirs: rirs }
   },
 
   /**
@@ -4671,6 +4912,13 @@ Page({
   apply(data, follow) {
     // Zaleglosc dopisana na telefonie od razu jako zamknieta - bez stanu.
     if (!data || data.backfill) return
+    // Trening zakonczony tutaj, o ktorego koncu telefon jeszcze nie wie -
+    // FINISH czeka w kolejce. Dla nas tego treningu juz nie ma. Przyjety jako
+    // trwajacy wracal na ekran po zakonczeniu bez lacznosci: pytanie o stan
+    // po podniesieniu nadgarstka wyprzedza kolejke o kilka sekund, a serie
+    // zrobione w tym czasie trafialy do zamknietej sesji, z godzina po jej
+    // koncu.
+    if (data.active && this.zakonczonyTutaj(data)) data = { active: false, next: data.next }
     if (!data.active) {
       // Telefon nie zna trwajacego treningu. Gdy zegarek ma swoj, a w kolejce
       // czeka cos dla niego - START, ktory go dopiero zalozy, albo FINISH -
@@ -4680,20 +4928,11 @@ Page({
       this.state.data = data
       // Czyścimy ślady po zakończonym treningu, żeby kolejny zaczynał się
       // od zera także bez zamykania aplikacji.
-      this.state.wasComplete = false
-      this.state.firstState = true
-      this.state.index = 0
+      this.wyczyscTrening()
       this.state.sessionId = null
       this.state.localId = null
-      this.state.startedAt = 0
-      this.state.acked = {}
-      this.state.rirFor = null
-      this.state.editedFor = null
+      this.state.planId = null
       if (data.next && data.next.name) this.state.nextUnit = data.next.name
-      this.state.hrMin = 0
-      this.state.hrMax = 0
-      this.state.hrSum = 0
-      this.state.hrCnt = 0
       this.forget()
       this.state.view = VIEW_START
       // Zegarek sam zaczyna trening - inaczej "klikam tylko na zegarku"
@@ -4785,7 +5024,13 @@ Page({
       } else if (this.state.firstState && this.restore(sid, false)) {
         follow = false
       } else {
-        this.state.index = 0
+        // Trening, ktorego zegarek nie zna - zaczety na telefonie. Nic
+        // z poprzedniego do niego nie nalezy, takze godzina startu, po ktorej
+        // pilnujemy osmiu godzin.
+        this.wyczyscTrening()
+        this.state.localId = null
+        this.state.sessionSec = data.elapsedSec || 0
+        this.state.sessionAt = Date.now()
         trzymaj = false
       }
       // Godzina startu do pilnowania osmiu godzin - z czasu, ktory podaje

@@ -152,6 +152,13 @@ class WatchApi(context: Context) {
             .put("localId", session.localId ?: "")
             .put("sets", serie.size)
             .put("reps", serie.sumOf { it.reps })
+            // Ciezar i zapas tez. Poprawka ciezaru albo zapas wpisany tutaj
+            // w trakcie treningu nie zmieniaja liczby serii ani powtorzen, wiec
+            // zegarek pokazywal stare liczby do konca treningu. Ciezar w setnych
+            // kilograma, zeby suma byla calkowita i liczyla sie tak samo po obu
+            // stronach; brak zapasu to -1, jak w [entries].
+            .put("kg", serie.sumOf { Math.round(it.weightKg * 100) })
+            .put("rirs", serie.sumOf { it.rir ?: -1 })
             // Po nim zegarek wie, ze wstrzymanie albo wznowienie juz doszlo.
             .put("paused", session.isPaused)
     }
@@ -380,6 +387,20 @@ class WatchApi(context: Context) {
         val st = states.firstOrNull { it.item.exerciseId == exerciseId }
             ?: return LocalServer.Response.error(404, "cwiczenia nie ma w tej jednostce")
 
+        // Ta sama seria drugi raz. Zegarek ponawia polecenie, dopoki nie dostanie
+        // odpowiedzi, a pamiec powtorek [seen] ginie razem z usluga pilota - a te
+        // HyperOS ubija przy czyszczeniu pamieci. Seria wykonana tuz przed
+        // ubiciem, ponowiona po nim, zapisywala sie wtedy drugi raz. Godzine
+        // zapisu nadaje zegarek co do milisekundy, wiec ta sama godzina w tym
+        // samym cwiczeniu i treningu to ta sama seria.
+        val doneAt = body.optLong("doneAt").takeIf { it > 0 }
+        if (doneAt != null) {
+            st.doneSets.firstOrNull { it.doneAt == doneAt }?.let { juz ->
+                nowaSeria = juz.id
+                return LocalServer.Response.ok(stan().put("setId", juz.id).toString())
+            }
+        }
+
         // Ciężar z zegarka przykładamy do tego, co faktycznie da się złożyć
         // z talerzy. Zegarek nie zna zawartości siłowni, więc wartość przychodzi
         // stamtąd luźna i to telefon ma ostatnie słowo.
@@ -402,8 +423,7 @@ class WatchApi(context: Context) {
                 rir = rir,
                 // Seria zapisana bez lacznosci dojedzie pozniej, czasem
                 // duzo pozniej - liczy sie chwila, w ktorej ja zrobiles.
-                doneAt = body.optLong("doneAt").takeIf { it > 0 }
-                    ?: System.currentTimeMillis()
+                doneAt = doneAt ?: System.currentTimeMillis()
             )
         )
         nowaSeria = id
@@ -826,6 +846,12 @@ class WatchApi(context: Context) {
                     .put("reps", set.reps)
                     .put("rir", set.rir ?: -1)
                     .put("warmup", set.isWarmup)
+                    // Tozsamosc serii, zanim zegarek pozna jej numer. Polecenie
+                    // wykonane tutaj, ktorego odpowiedz zginela, dalej czeka w
+                    // kolejce zegarka - a stan stad juz te serie niesie. Bez
+                    // godziny zegarek liczyl ja podwojnie: licznik przeskakiwal
+                    // na nastepne cwiczenie, podsumowanie mialo serie wiecej.
+                    .put("doneAt", set.doneAt)
             )
         }
         return out

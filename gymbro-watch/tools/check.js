@@ -280,10 +280,16 @@ function makePhone() {
         done: phone.done[e.id] || 0,
         sets: e.sets, weight: e.weight, reps: e.reps, step: e.step,
         repsFrom: e.repsFrom, repsTo: e.repsTo,
-        entries: (phone.wpisy[e.id] || []).map((w) => ({
-          id: w.id, weight: w.weight, reps: w.reps,
-          rir: w.rir === undefined ? -1 : w.rir, warmup: false
-        })),
+        entries: (phone.wpisy[e.id] || []).map((w) => {
+          const wpis = {
+            id: w.id, weight: w.weight, reps: w.reps,
+            rir: w.rir === undefined ? -1 : w.rir, warmup: false
+          }
+          // Jak WatchApi.entries: godzina zapisu to tozsamosc serii.
+          // Telefon sprzed tej zmiany jej nie wysylal.
+          if (!phone.bezGodzin) wpis.doneAt = w.doneAt
+          return wpis
+        }),
         ladder: phone.ladderOf(e),
         atMin: phone.twardyDol,
         atMax: false,
@@ -337,11 +343,21 @@ function makePhone() {
       if (!phone.active) return { ok: true, active: false, next: phone.kolejna() }
       let sets = 0
       let reps = 0
-      Object.keys(phone.wpisy).forEach((k) => phone.wpisy[k].forEach((w) => { sets += 1; reps += w.reps || 0 }))
-      return {
+      let kg = 0
+      let rirs = 0
+      Object.keys(phone.wpisy).forEach((k) => phone.wpisy[k].forEach((w) => {
+        sets += 1
+        reps += w.reps || 0
+        kg += Math.round((w.weight || 0) * 100)
+        rirs += w.rir === undefined || w.rir === null ? -1 : w.rir
+      }))
+      const p = {
         ok: true, ack: true, active: true, sessionId: 101, localId: phone.lokalny || '',
         sets: sets, reps: reps, paused: !!phone.paused
       }
+      // Ciezar i zapas w sumie kontrolnej - telefon sprzed tej zmiany ich nie podawal.
+      if (!phone.bezGodzin) { p.kg = kg; p.rirs = rirs }
+      return p
     },
     // Znaczniki polecen -> numer serii, ktora zalozyly. Jak w WatchApi.
     serieZnacznikow: {},
@@ -448,10 +464,22 @@ function makePhone() {
         }
         case 'SET': {
           const id = req.params.exerciseId
+          // Jak WatchApi.addSet: ta sama godzina zapisu w tym cwiczeniu to ta
+          // sama seria - takze wtedy, gdy pamiec powtorek zginela z usluga.
+          const godzina = req.params.doneAt
+          const juz = !phone.bezGodzin && godzina
+            ? (phone.wpisy[id] || []).filter((w) => w.doneAt === godzina)[0]
+            : null
+          if (juz) {
+            const st = phone.state()
+            st.setId = juz.id
+            return st
+          }
           phone.done[id] = (phone.done[id] || 0) + 1
           const wpis = {
             id: phone.kolejnyId++, weight: req.params.weight, reps: req.params.reps,
-            rir: req.params.rir === undefined || req.params.rir < 0 ? undefined : req.params.rir
+            rir: req.params.rir === undefined || req.params.rir < 0 ? undefined : req.params.rir,
+            doneAt: godzina || null
           }
           if (!phone.wpisy[id]) phone.wpisy[id] = []
           phone.wpisy[id].push(wpis)
@@ -803,6 +831,10 @@ function ekranCzysty(page) {
   const w = page.w
   const widok = page.state.view
   const bledy = []
+  // Komunikat i pytanie o wznowienie zaslaniaja kazdy ekran - pod nimi nie
+  // stoi nic z zadnego widoku. Samo `message` przepuszczalo pytanie i taki
+  // ekran wygladal na rozjechany, choc wszystko stalo tak, jak ma stac.
+  const zaslona = !!page.state.message || !!page.state.pauseAsk
   // Zaslony przejscia juz nie ma - zmiana ekranu jest natychmiastowa.
   if (w.slide) bledy.push('wrocila zaslona przejscia')
   if (w.flash) bledy.push('wrocil pelnoekranowy blysk')
@@ -810,7 +842,7 @@ function ekranCzysty(page) {
   // odliczanie w przerwie, pigulka ciezaru i kropki bez pytania o zapas.
   // Ktora z nich stoi, sprawdza osobna sekcja - tu wystarczy, ze poza
   // ekranem serii nie stoi zadna, a na nim stoi to, co przystoi fazie.
-  const serie = widok === 0 && !page.state.message
+  const serie = widok === 0 && !zaslona
   const przerwa = serie && page.state.phase === 'rest'
   const pytanie = przerwa && !!page.state.rirFor
   const fazy = {
@@ -830,10 +862,15 @@ function ekranCzysty(page) {
     if (!serie && arc.visible) bledy.push('luk ' + i + ' widoczny na ' + nazwa(widok))
   })
   // Ikony czasu i luk stref tetna to tablice - poza GRUPAMI, wiec osobno.
-  const tylkoNa = (lista, nr, opis) => (lista || []).forEach((x, i) => {
-    const chciane = widok === nr && !page.state.message
-    if (x.visible !== chciane) bledy.push(opis + ' ' + i + (chciane ? ' schowany' : ' widoczny') + ' na ' + nazwa(widok))
-  })
+  const tylkoNa = (lista, nr, opis) => {
+    // Ekrany powstaja przy pierwszym uzyciu - niezbudowany nie stoi, i dobrze,
+    // chyba ze to wlasnie on ma stac.
+    if (!lista && widok === nr && !zaslona) bledy.push('brak: ' + opis + ' na swoim ekranie')
+    ;(lista || []).forEach((x, i) => {
+      const chciane = widok === nr && !zaslona
+      if (x.visible !== chciane) bledy.push(opis + ' ' + i + (chciane ? ' schowany' : ' widoczny') + ' na ' + nazwa(widok))
+    })
+  }
   tylkoNa(w.statIcons, 5, 'ikona czasu')
   tylkoNa(w.doneTiles, 2, 'kafelek podsumowania')
   // Pytanie o wznowienie stoi tylko wtedy, gdy o nie zapytano.
@@ -861,10 +898,12 @@ function ekranCzysty(page) {
     bledy.push('stan wysylki widoczny bez potrzeby na ' + nazwa(widok))
   }
   Object.keys(GRUPY).forEach((v) => {
-    const chciane = Number(v) === widok && !page.state.message
+    const chciane = Number(v) === widok && !zaslona
     GRUPY[v].forEach((klucz) => {
       const widget = w[klucz]
-      if (!widget) { bledy.push('brak widgetu ' + klucz); return }
+      // Ekran niezbudowany nie stoi - brak widgetu to blad tylko na ekranie,
+      // ktory wlasnie ma stac (patrz [zbuduj] w stronie).
+      if (!widget) { if (chciane) bledy.push('brak widgetu ' + klucz + ' na swoim ekranie'); return }
       if (widget.visible !== chciane) {
         bledy.push(klucz + (chciane ? ' schowany' : ' widoczny') + ' na ' + nazwa(widok))
       }
@@ -2323,6 +2362,22 @@ async function main() {
   ok('kolejna nieudana proba wydluza odstep', odstep2 > odstep1,
     odstep1 + ' -> ' + odstep2)
   ok('odstep nie rosnie w nieskonczonosc', odstep2 <= 120000, String(odstep2))
+  // W trakcie treningu sufit 15 s: pilot na telefonie wstaje po kilku
+  // sekundach, a dwie minuty czekania trzymaly serie dlugo po jego powrocie.
+  const trwa = !!(page.state.data && page.state.data.active)
+  for (let i = 0; i < 6; i++) await cisza()
+  ok('w treningu ponawianie najwyzej co 15 s', trwa && page.drainWait === 15000,
+    (trwa ? 'trening' : 'bez treningu') + ', odstep ' + page.drainWait)
+  // Bez treningu nic nie goni - dalej do dwoch minut.
+  const dane = page.state.data
+  page.state.data = null
+  for (let i = 0; i < 6; i++) page.niePoszlo()
+  ok('bez treningu ponawianie dalej do 2 min', page.drainWait === 120000, String(page.drainWait))
+  page.state.data = dane
+  if (page.drainTimer) {
+    handlers.zegary[page.drainTimer - 1].zywy = false
+    page.drainTimer = null
+  }
   phone.setGlucha(false)
   page.drainWait = 0
   await osusz()
@@ -3413,6 +3468,10 @@ async function main() {
     phone.setDuzoCwiczen(false)
     phone.setDlugaNazwa(false)
     phone.bezPotwierdzen = false
+    phone.bezGodzin = false
+    // Wstrzymanie zostawione przez poprzedni scenariusz przechodzilo na nowy
+    // trening - telefon odsylal "paused" i zamiast serii padalo pytanie.
+    phone.paused = false
     phone.stany = 0
     phone.lastDone = { 1: 3000, 2: 1000, 3: 2000 }
     phone.planId = null
@@ -3453,6 +3512,13 @@ async function main() {
     await flush(); await flush()
   }
   const kolejka = (q) => JSON.stringify((q.state.outbox || []).map((x) => x.m))
+  // Strona po scenariuszu ginie jak na zegarku. Zywa wysylala swoja kolejke
+  // juz w nastepnym scenariuszu - wstrzymanie stamtad wstrzymywalo nowy trening.
+  const zgas = (q, h) => {
+    h.zegary.forEach((z) => { z.zywy = false })
+    q.drain = () => {}
+    q.scheduleDrain = () => {}
+  }
   const wpisyEx = (q, id) => {
     const lista = ((q.state.data && q.state.data.exercises) || []).filter((e) => e.id === id)[0]
     const stareWpisy = (lista && lista.entries) || []
@@ -3982,24 +4048,70 @@ async function main() {
   await flush(); await flush()
   ok('zaraz po dotyku nic nie leci', h.zadania === 0, h.zadania + ' zadan')
   q.w.rirRow[2].onClick()
-  await flush(); await flush()
+  // Sprawdzane przed obrotem petli: wysylka po zapasie rusza zaraz po nim.
   const seriaWKolejce = (q.state.outbox || []).filter((x) => x.m === 'SET')[0]
   ok('zapas doklejony do serii, ktora jeszcze nie wyszla',
     seriaWKolejce && seriaWKolejce.p.rir === 2 &&
     !(q.state.outbox || []).some((x) => x.m === 'RIR'), kolejka(q))
-  jump(1000)
   await flush(); await flush()
-  ok('sekunde po dotyku dalej cisza', h.zadania === 0, h.zadania + ' zadan')
-  await puscWysylke(q, h)
-  ok('po chwili ciszy jedno zadanie', h.zadania === 1, h.zadania + ' zadan')
+  // Zapas zamyka serie, a po nim palec odpoczywa do konca przerwy - seria
+  // czekala dotad jeszcze 2,5 s ciszy, ktora niczego juz nie chronila.
+  ok('zapas wysyla serie od razu, bez czekania na cisze', h.zadania === 1, h.zadania + ' zadan')
   ok('telefon ma serie z zapasem', ((phone.wpisy[1] || [])[0] || {}).rir === 2,
     JSON.stringify(phone.wpisy[1]))
+  ok('seria i zapas jednym poleceniem', (q.state.outbox || []).length === 0 && h.zadania === 1, kolejka(q))
   h.zadania = 0
   q.dotyk()
   q.finishWorkout()
   await flush(); await flush()
   ok('koniec treningu nie czeka na cisze', phone.active === false && h.zadania >= 1,
     h.zadania + ' zadan, aktywny: ' + phone.active)
+
+  // Seria bez zapasu dalej czeka na cisze po dotyku - ale nie bez konca.
+  // Kazdy dotyk zaczynal cisze od nowa, wiec klikanie plusa przy ciezarze
+  // trzymalo serie na zegarku tak dlugo, jak dlugo trwalo klikanie.
+  r1 = await swieza()
+  q = r1.page
+  h = r1.handlers
+  q.startUnit(0)
+  await flush(); await flush(); await flush()
+  await suszW(q, h)
+  h.zadania = 0
+  jump(3000)
+  q.state.phase = 'set'
+  q.dotyk()
+  q.press()
+  await flush(); await flush()
+  jump(1000)
+  q.dotyk()
+  q.drain()
+  await flush(); await flush()
+  ok('sekunde po dotyku dalej cisza', h.zadania === 0, h.zadania + ' zadan')
+  let wyszlaPo = -1
+  for (let s = 2; s <= 9 && wyszlaPo < 0; s++) {
+    jump(1000)
+    q.dotyk()
+    // Budzik wysylki - drain() sam sprawdza cisze i granice.
+    q.drain()
+    await flush(); await flush()
+    if (h.zadania > 0) wyszlaPo = s
+  }
+  ok('ciagle klikanie nie trzyma serii dluzej niz 5 s', wyszlaPo > 0 && wyszlaPo <= 5,
+    'wyszla po ' + wyszlaPo + ' s')
+  ok('a pierwsze sekundy klikania sa ciche', wyszlaPo >= 4, 'wyszla po ' + wyszlaPo + ' s')
+  ok('seria doszla do telefonu', (q.state.outbox || []).length === 0, kolejka(q))
+  // Po wysylce granica liczy sie od nowa - nastepna seria znowu czeka na cisze.
+  h.zadania = 0
+  jump(3000)
+  q.state.phase = 'set'
+  q.dotyk()
+  q.press()
+  await flush(); await flush()
+  jump(1000)
+  q.dotyk()
+  q.drain()
+  await flush(); await flush()
+  ok('nastepna seria znowu czeka na cisze', h.zadania === 0, h.zadania + ' zadan')
 
   section('Nastepna jednostka zaraz po zakonczeniu')
   // Zgloszone 18.11: po treningu B zegarek jeszcze przez minute proponowal B.
@@ -4326,6 +4438,328 @@ async function main() {
   ok('i godzina zapisu', zapas && zapas.p.doneAt === seria.p.doneAt, JSON.stringify(zapas && zapas.p))
   phone.setGubiOdpowiedz(false)
 
+  // ---- Znalezione losowymi scenariuszami (fuzzer) i przegladem, 30.11 ----
+
+  section('Seria, ktora telefon juz ma, nie liczy sie podwojnie')
+  // Telefon wykonal SET, odpowiedz zginela, a pelny stan od telefonu -
+  // podsumowanie, sterowanie, restart - juz te serie niosl. Zegarek liczyl ja
+  // wtedy dwa razy: licznik przeskakiwal na nastepne cwiczenie przed ostatnia
+  // seria, podsumowanie zamykalo trening z seria, ktorej nie bylo, a spoznione
+  // potwierdzenie dopisywalo ja do stanu na stale.
+  for (const stary of [false, true]) {
+    const rd = await swieza()
+    phone.bezGodzin = stary
+    const q = rd.page
+    const h = rd.handlers
+    const opis = stary ? ' (telefon bez godziny zapisu)' : ''
+    q.startUnit(0)
+    await flush(); await flush(); await flush()
+    await suszW(q, h)
+    jump(3000)
+    q.state.phase = 'set'
+    q.dotyk()
+    q.press()
+    await flush(); await flush()
+    phone.setGubiOdpowiedz(true)
+    await puscWysylke(q, h)
+    phone.setGubiOdpowiedz(false)
+    ok('telefon zapisal serie, odpowiedz przepadla' + opis, (phone.wpisy[1] || []).length === 1 &&
+      (q.state.outbox || []).some((x) => x.m === 'SET'), kolejka(q))
+    // Pelny stan - tak jak przy wejsciu w sterowanie albo podsumowanie.
+    q.send('STATE', {}, false)
+    await flush(); await flush()
+    const cw = q.state.data.exercises[0]
+    // Bez godziny od telefonu nie da sie poznac, ze to ta sama - to zostaje
+    // do czasu potwierdzenia; reszta ma dzialac i tak.
+    if (!stary) ok('pelny stan z ta seria: dalej jedna', q.shownDone(cw) === 1, String(q.shownDone(cw)))
+    await suszW(q, h)
+    ok('po spoznionym potwierdzeniu dalej jedna' + opis, q.shownDone(q.state.data.exercises[0]) === 1 &&
+      q.state.data.exercises[0].entries.length === 1,
+    q.shownDone(q.state.data.exercises[0]) + ' / ' + q.state.data.exercises[0].entries.length)
+    ok('telefon ma jedna' + opis, (phone.wpisy[1] || []).length === 1, JSON.stringify(phone.wpisy[1]))
+    zgas(q, h)
+  }
+  phone.bezGodzin = false
+
+  section('Ponowiona seria po restarcie uslugi pilota nie zapisuje sie drugi raz')
+  // Pamiec powtorek ginie razem z usluga pilota, a te HyperOS ubija przy
+  // czyszczeniu pamieci. Telefon poznaje serie po godzinie zapisu.
+  {
+    const rd = await swieza()
+    const q = rd.page
+    const h = rd.handlers
+    q.startUnit(0)
+    await flush(); await flush(); await flush()
+    await suszW(q, h)
+    jump(3000)
+    q.state.phase = 'set'
+    q.dotyk()
+    q.press()
+    await flush(); await flush()
+    phone.setGubiOdpowiedz(true)
+    await puscWysylke(q, h)
+    phone.setGubiOdpowiedz(false)
+    // Usluga wstala od nowa - znaczniki polecen przepadly.
+    phone.seen = {}
+    phone.serieZnacznikow = {}
+    await suszW(q, h)
+    ok('na telefonie jedna seria', (phone.wpisy[1] || []).length === 1, JSON.stringify(phone.wpisy[1]))
+    ok('na zegarku jedna, z numerem od telefonu', q.state.data.exercises[0].entries.length === 1 &&
+      q.state.data.exercises[0].entries[0].id === phone.wpisy[1][0].id,
+    JSON.stringify(q.state.data.exercises[0].entries))
+    zgas(q, h)
+  }
+
+  section('Klawisz boczny na ekranie cwiczen wraca do podsumowania')
+  // Tonazu brakowalo w obsludze klawisza i ten spadal na zwykle nacisniecie:
+  // z listy cwiczen po treningu przerzucal na serie i zapisywal albo zaczynal serie.
+  {
+    const re = await swieza()
+    const q = re.page
+    const h = re.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await seriaW(q)
+    await seriaW(q)
+    q.showView(VIEW.DONE)
+    jump(1000)
+    h.gesture(GESTURE_DOWN)
+    ok('w dol z podsumowania: cwiczenia', q.state.view === VIEW.TONS, nazwa(q.state.view))
+    const serie = q.sumy().sets
+    const faza = q.state.phase
+    jump(1000)
+    ok('klawisz zostaje w aplikacji', h.key(KEY_SHORTCUT, KEY_EVENT_CLICK) === true)
+    ok('klawisz na cwiczeniach wraca do podsumowania', q.state.view === VIEW.DONE, nazwa(q.state.view))
+    ok('i nie zapisuje ani nie zaczyna serii', q.sumy().sets === serie && q.state.phase === faza,
+      serie + ' -> ' + q.sumy().sets + ', ' + faza + ' -> ' + q.state.phase)
+    zgas(q, h)
+  }
+
+  section('Pod pytaniem o wznowienie nic nie przeswituje')
+  // Tykniecie zegara w przerwie malowalo luk przerwy, a odczyt kalorii stan
+  // wysylki - jedno i drugie wychodzilo na pytanie "Czy chcesz wznowic trening?".
+  {
+    const rf2 = await swieza()
+    const q = rf2.page
+    const h = rf2.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await suszW(q, h)
+    await seriaW(q)
+    ok('trwa przerwa', q.state.phase === 'rest')
+    q.togglePause()
+    jump(1000)
+    q.press()
+    ok('pada pytanie', !!q.state.pauseAsk)
+    for (let i = 0; i < 3; i++) {
+      jump(1000)
+      h.zegary.filter((z) => z.zywy && (z.ms === 1000 || (z.ms > 50 && z.ms < 200)))
+        .forEach((z) => { z.zywy = false; z.fn() })
+    }
+    ok('luk przerwy nie wychodzi na pytanie', q.w.ring.every((a) => !a.visible),
+      q.w.ring.map((a) => a.visible ? 1 : 0).join(''))
+    ok('ekran czysty pod pytaniem w przerwie', ekranCzysty(q).length === 0, ekranCzysty(q).join('; '))
+    // Ekran czasu z czekajaca kolejka: pytanie i odczyt kalorii.
+    q.zapytajOWznowienie(false)
+    phone.setGlucha(true)
+    q.showView(VIEW.STATS)
+    q.queue('RIR', { exerciseId: 1, rir: 1 })
+    jump(1000)
+    q.press()
+    ok('pytanie na ekranie czasu', !!q.state.pauseAsk && q.state.view === VIEW.STATS, nazwa(q.state.view))
+    q.readCalorie()
+    ok('stan wysylki nie wychodzi na pytanie', !q.w.statSync.visible)
+    ok('ekran czysty pod pytaniem na ekranie czasu', ekranCzysty(q).length === 0, ekranCzysty(q).join('; '))
+    q.zapytajOWznowienie(false)
+    ok('po "nie" stan wysylki wraca', q.w.statSync.visible && ekranCzysty(q).length === 0, ekranCzysty(q).join('; '))
+    phone.setGlucha(false)
+    zgas(q, h)
+  }
+
+  section('Trening z telefonu przejety bez restartu zaczyna od zera')
+  // Kazda droga do nowego treningu zerowala swoj kawalek stanu. Trening zaczety
+  // na telefonie i przejety przy otwartej aplikacji startowal w "przerwie"
+  // liczonej od ostatniej serii poprzedniego, z jego kaloriami i godzina startu.
+  {
+    const rh = await swieza()
+    const q = rh.page
+    const h = rh.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await suszW(q, h)
+    await seriaW(q)
+    ok('seria zapisana, trwa przerwa', q.state.phase === 'rest' && !q.state.pauseAsk && q.sumy().sets === 1,
+      q.state.phase + ' ' + q.state.pauseAsk + ' ' + q.sumy().sets)
+    q.state.burnKcal = 123
+    await suszW(q, h)
+    q.finishWorkout()
+    await suszW(q, h)
+    ok('po zakonczeniu wybor jednostki', q.state.view === VIEW.START, nazwa(q.state.view))
+    phone.active = true
+    phone.lokalny = ''
+    phone.done = {}
+    phone.wpisy = {}
+    jump(60000)
+    q.send('STATE', {}, true)
+    await flush(); await flush(); await flush()
+    ok('przejety trening na serii, nie w przerwie', q.state.view === VIEW.SETS && q.state.phase === 'set',
+      nazwa(q.state.view) + ' ' + q.state.phase)
+    ok('bez pytania o zapas z poprzedniego', !q.state.rirFor)
+    ok('kalorie od zera', q.state.burnKcal === 0, String(q.state.burnKcal))
+    ok('godzina startu z czasu treningu na telefonie',
+      Math.abs(q.state.startedAt - (Date.now() - 600000)) < 5000, String(Date.now() - q.state.startedAt))
+    ok('ekran czysty', ekranCzysty(q).length === 0, ekranCzysty(q).join('; '))
+    zgas(q, h)
+  }
+
+  section('Trening zakonczony bez lacznosci nie wraca po restarcie')
+  // Koniec z telefonem w szatni: FINISH czeka w kolejce. Po podniesieniu
+  // nadgarstka pytanie o stan wyprzedzalo kolejke, telefon mowil "trwa" i
+  // zegarek wskrzeszal zakonczony trening - serie szly do zamknietej sesji.
+  {
+    const ri = await swieza()
+    let q = ri.page
+    let h = ri.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await suszW(q, h)
+    phone.setGlucha(true)
+    await seriaW(q)
+    q.finishWorkout()
+    await flush(); await flush()
+    ok('zakonczenie czeka w kolejce', (q.state.outbox || []).some((x) => x.m === 'FINISH'), kolejka(q))
+    ok('telefon dalej mysli, ze trening trwa', phone.active === true)
+    q.onDestroy()
+    h.zegary.forEach((z) => { z.zywy = false })
+    phone.setGlucha(false)
+    const r2 = loadPage(phone)
+    r2.page.build()
+    await flush(); await flush(); await flush()
+    q = r2.page
+    h = r2.handlers
+    ok('zakonczony trening nie wraca na ekran', q.state.view === VIEW.START && !q.state.sessionId,
+      nazwa(q.state.view) + ' ' + q.state.sessionId)
+    await suszW(q, h)
+    ok('telefon dostal zakonczenie', phone.active === false)
+    ok('a seria z czasu bez lacznosci jest na telefonie', (phone.wpisy[1] || []).length === 1,
+      JSON.stringify(phone.wpisy[1]))
+    h.zegary.forEach((z) => { z.zywy = false })
+  }
+
+  section('Zapis serii nie maluje schowanego licznika')
+  // Po zapisie srodek tarczy zajmuje odliczanie przerwy, a licznik jest
+  // schowany. Blysk malowal go dwa razy na serie - zapis przycisku to jego
+  // przerysowanie od nowa - drugi raz akurat wtedy, gdy kciuk szuka zapasu.
+  {
+    const rj = await swieza()
+    const q = rj.page
+    q.startUnit(0)
+    await flush(); await flush()
+    jump(3000)
+    q.state.phase = 'set'
+    const przed = q.w.count.writes
+    q.press()
+    ok('po zapisie licznik schowany', !q.w.count.visible)
+    ok('bez blysku na schowanym liczniku', q.w.count.attrs.normal_color === 0x000000 && !q.flashTimer,
+      q.w.count.attrs.normal_color + ' ' + q.flashTimer)
+    // Nowy napis z kolorem jednym zapisem i schowanie - blysk byl trzecim.
+    ok('licznik dostaje tylko nowy napis i schowanie', q.w.count.writes - przed <= 2, (q.w.count.writes - przed) + ' zapisow')
+    jump(2000)
+    q.press()
+    ok('start serii z przerwy dalej blyska - licznik wlasnie wraca', q.w.count.visible &&
+      q.w.count.attrs.normal_color === 0x1d3a66, String(q.w.count.attrs.normal_color))
+    zgas(q, rj.handlers)
+  }
+
+  section('Start po podniesieniu nadgarstka buduje tylko pierwszy ekran')
+  // Zgaszenie ekranu ubija aplikacje, wiec budowa szla przy kazdym podniesieniu
+  // nadgarstka - i stawiala wszystkie jedenascie ekranow naraz: 257 widgetow
+  // i 338 zapisow do nich, zanim pokazal sie pierwszy.
+  {
+    const rk = await swieza()
+    let q = rk.page
+    let h = rk.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await suszW(q, h)
+    await seriaW(q)
+    await seriaW(q)
+    q.onDestroy()
+    h.zegary.forEach((z) => { z.zywy = false })
+    let stworzone = 0
+    let zapisy = 0
+    const tworz = hmUI.createWidget
+    hmUI.createWidget = (t, o) => {
+      stworzone++
+      const w = tworz(t, o)
+      const sp = w.setProperty
+      w.setProperty = function (p, v) { zapisy++; return sp.call(this, p, v) }
+      return w
+    }
+    const r2 = loadPage(phone)
+    r2.page.build()
+    await flush(); await flush()
+    hmUI.createWidget = tworz
+    q = r2.page
+    h = r2.handlers
+    ok('trening wraca na ekran serii', q.state.view === VIEW.SETS && !!q.state.data, nazwa(q.state.view))
+    ok('do pierwszego ekranu najwyzej 40 widgetow', stworzone <= 40, stworzone + ' widgetow')
+    ok('i najwyzej 60 zapisow do nich', zapisy <= 60, zapisy + ' zapisow')
+    ok('ekran czysty po starcie', ekranCzysty(q).length === 0, ekranCzysty(q).join('; '))
+    // Gest, zanim sasiedzi zdazyli powstac w ciszy: ekran staje na miejscu, caly.
+    jump(500)
+    h.gesture(GESTURE_UP)
+    ok('ekran czasu powstaje na gest', q.state.view === VIEW.STATS && !!q.w.statTime && q.w.statTime.visible,
+      nazwa(q.state.view))
+    ok('ekran czysty po gescie', ekranCzysty(q).length === 0, ekranCzysty(q).join('; '))
+    jump(500)
+    h.gesture(GESTURE_DOWN)
+    for (let i = 0; i < 6; i++) {
+      jump(1500)
+      h.zegary.filter((z) => z.zywy && z.ms === 450).forEach((z) => { z.zywy = false; z.fn() })
+      await flush()
+    }
+    ok('w ciszy powstaly ekran tetna i dziennik', !!q.w.heartValue && !!q.w.logTitle)
+    ok('i stoja schowane', q.w.heartValue && !q.w.heartValue.visible && q.w.logTitle && !q.w.logTitle.visible)
+    ok('ekran czysty po budowie w ciszy', ekranCzysty(q).length === 0, ekranCzysty(q).join('; '))
+    // Kazdy ekran da sie zbudowac i kazdy stoi sam.
+    if (typeof q.zbudujWszystko === 'function') q.zbudujWszystko()
+    let wszystkieCzyste = true
+    for (const k of Object.keys(VIEW)) {
+      q.state.view = VIEW[k]
+      q.applyVisibility()
+      if (ekranCzysty(q).length) { wszystkieCzyste = false; console.log('       ' + k + ': ' + ekranCzysty(q).join('; ')) }
+    }
+    ok('po zbudowaniu wszystkich kazdy ekran stoi sam', wszystkieCzyste)
+    q.state.view = VIEW.SETS
+    q.applyVisibility()
+    h.zegary.forEach((z) => { z.zywy = false })
+  }
+
+  section('Zapas i ciezar poprawione na telefonie docieraja na zegarek')
+  // Suma kontrolna w potwierdzeniu liczyla tylko serie i powtorzenia. Zapas
+  // wpisany w panelu przerwy na telefonie i poprawka ciezaru nie docieraly na
+  // zegarek do konca treningu.
+  {
+    const rl = await swieza()
+    const q = rl.page
+    const h = rl.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await suszW(q, h)
+    await seriaW(q)
+    await suszW(q, h)
+    phone.wpisy[1][0].rir = 2
+    phone.wpisy[1][0].weight = 77.5
+    jump(11000)
+    await seriaW(q)
+    await suszW(q, h)
+    const pierwsza = wpisyEx(q, 1)[0] || {}
+    ok('zapas z telefonu na zegarku', pierwsza.rir === 2, JSON.stringify(pierwsza))
+    ok('ciezar z telefonu na zegarku', pierwsza.weight === 77.5, JSON.stringify(pierwsza))
+    zgas(q, h)
+  }
+
   section('Most do telefonu przekazuje parametry')
   // Zgloszone 02.11: podany zapas wracal jako "nie podano". Dwa polecenia
   // siegaly w usludze towarzyszacej po gola nazwe `params` zamiast
@@ -4412,4 +4846,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { hmUI, makePhone, loadPage, flush, jump, puscWysylke, VIEW, LocalStorage }
+module.exports = { hmUI, makePhone, loadPage, flush, jump, puscWysylke, VIEW, LocalStorage, ekranCzysty, KLIKI }
