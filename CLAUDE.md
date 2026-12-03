@@ -194,7 +194,12 @@ dociera na telefon, a migracja wygląda na udaną.
 przeliczane na zwykły wiersz katalogu ze źródłem `RECIPE`. Dzięki temu
 wpisanie dania do dziennika jest tym samym, co wpisanie jogurtu, i nie ma
 drugiej ścieżki do utrzymania. „Danie" to celowo inne słowo niż „posiłek" -
-posiłek to pora dnia (Śniadanie, Obiad), danie to złożony produkt.
+posiłek to pora dnia (Śniadanie, Obiad), danie to złożony produkt. Lista
+„Moje dania" idzie od najnowszego (`RecipeRepository.all`, `id DESC`)
+i ma szukanie po nazwie tą samą regułą co katalog produktów: bez ogonków,
+fragment w dowolnym miejscu („erni" znajduje sernik), trafienia od początku
+wyrazu wyżej. `TextSearch.matches` sam łapie tylko początki wyrazów - do
+szukania jedzenia go nie wystarcza.
 
 **Dodawanie do posiłku ma trzy filtry: Wszystkie, Moje dania, Ulubione**
 (`data.FoodScope`, jeden warunek SQL w `FoodRepository.search`, więc
@@ -204,6 +209,25 @@ każdym skanie i zapisie dania, a gwiazdka ma to przeżyć. Do dań prowadzi te�
 karta pod posiłkami na głównym ekranie Kalorii. Kod ze skanu, którego nie ma
 nigdzie, otwiera formularz nowego produktu także przy składniku dania
 (`scanIngredient` czeka na niego przez `CompletableDeferred`).
+
+**Składniki dania wybiera ten sam `FoodSearchView` co posiłek** (ostatnio
+jedzone, filtry, porcje w `PortionSheet`, zaznaczanie kilku naraz) -
+`SkladnikiSearch` w `ui/MyMeals.kt` podaje mu tylko inne wyjścia (bez
+szybkiego wpisu i nowego dania) i `dishes = false`: bez zakładki „Moje
+dania" i bez dań na listach i w wynikach - danie nie bywa składnikiem dania.
+Osobna, mniejsza wyszukiwarka znała same
+gramy i jeden produkt na wejście. Edytor dania pracuje na szkicu: wyjście
+z niezapisanymi zmianami pyta przez `LeaveGuard`, jak Profil.
+
+**Ilość produktu to arkusz od dołu** (`PortionSheet` w `ui/FoodPicker.kt`),
+wspólny dla posiłku, zaznaczania i składnika dania: jednostka (gramy, porcja,
+opakowanie), minus i plus, szybkie wartości, a dotknięcie liczby otwiera
+pokrętło `NumberEntrySheet`. Pod spodem kalorie z paskiem makro. Pasek
+i legenda makro (`MacroBar`, `MacroLegend` w `ui/FoodParts.kt`) liczą udział
+**w energii**, nie w gramach, i biorą kolory z podsumowania dnia: białko
+`primary`, węgle `tertiary`, tłuszcz `secondary`. Zaznaczone produkty zbiera
+pasek na dole wyszukiwarki („N zaznaczone", kcal, Wyczyść, Dodaj), który na
+ten czas zastępuje przyciski Nowy produkt / Nowe danie / Szybki wpis.
 
 **Potwierdzenia w Kaloriach to karta u góry, która znika sama** (`ui/Notice.kt`,
 `TopNotice`, kreska odliczania, około 2 s): „Dodano do śniadania", „Wpis

@@ -1,42 +1,46 @@
 package pl.gymbro.ui
 
 import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.saveable.rememberSaveable
+import pl.gymbro.data.TextSearch
 import androidx.compose.material.icons.filled.RestaurantMenu
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.Food
@@ -68,6 +72,20 @@ internal fun MyMealsView(
     onBack: () -> Unit
 ) {
     var lista by remember { mutableStateOf<List<Recipe>>(emptyList()) }
+    var szukaj by rememberSaveable { mutableStateOf("") }
+    val widoczne = remember(lista, szukaj) {
+        val slowa = TextSearch.words(szukaj)
+        // Ta sama reguła co szukanie produktów (`FoodRepository.search`):
+        // fragment w dowolnym miejscu nazwy - „erni" znajduje sernik - ale
+        // trafienie od początku wyrazu stoi wyżej. Sam `TextSearch.matches`
+        // łapał tylko początki wyrazów i danie nie znajdowało się tak jak
+        // produkt. W obrębie każdej grupy zostaje kolejność od najnowszego.
+        if (slowa.isEmpty()) lista else lista
+            .map { it to TextSearch.fold(it.name) }
+            .filter { (_, nazwa) -> slowa.all { nazwa.contains(it) } }
+            .sortedBy { (_, nazwa) -> if (TextSearch.matches(slowa, nazwa)) 0 else 1 }
+            .map { it.first }
+    }
 
     // Skladniki dociagane tutaj, razem z lista, a nie przy rysowaniu
     // wiersza. Przepisow jest kilkanascie, nie tysiace, wiec jedno wejscie
@@ -80,65 +98,138 @@ internal fun MyMealsView(
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        SubScreenHeader("Moje dania", "Złożone z produktów, dopisywane jednym dotknięciem", onBack)
-
-        Button(
-            onClick = { onEdit(null) },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).height(50.dp)
-        ) { Text("Nowe danie", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+        // Nowe danie w nagłówku, nie wielkim przyciskiem nad listą: zajmował
+        // miejsce dwóch dań, a sięga się po niego raz na tydzień.
+        SubScreenHeader(
+            "Moje dania",
+            if (lista.isEmpty()) "Złożone z produktów" else plural(lista.size, "danie", "dania", "dań"),
+            onBack,
+            trailing = {
+                Button(onClick = { onEdit(null) }) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(" Nowe")
+                }
+            }
+        )
 
         if (lista.isEmpty()) {
-            Text(
-                "Nie masz jeszcze własnych dań. Złóż jedno z produktów, " +
-                    "a potem dopisuj go jednym dotknięciem.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            AppCard(Modifier.padding(top = 12.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    IconBadge(Icons.Filled.RestaurantMenu, MaterialTheme.colorScheme.secondary, size = 48)
+                    Text(
+                        "Złóż pierwsze danie",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                    Text(
+                        "Owsianka z pięcioma dodatkami albo obiad na cztery dni - " +
+                            "wpisujesz raz, potem dopisujesz jednym dotknięciem.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
+                    )
+                    Button(onClick = { onEdit(null) }) { Text("Nowe danie") }
+                }
+            }
             return@Column
         }
 
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            items(lista, key = { "posilek-${it.id}" }) { recipe ->
+        // Szukanie po nazwie tą samą regułą co produkty: bez ogonków, od
+        // początku wyrazu. Klawiatura nie wstaje sama - zwykle wchodzi się
+        // tu przewinąć do dania, nie pisać.
+        TextLine(
+            value = szukaj,
+            onValueChange = { szukaj = it },
+            placeholder = { Text("Szukaj dania") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = if (szukaj.isEmpty()) null else {
+                {
+                    IconButton(onClick = { szukaj = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Wyczyść")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(12.dp),
+            sentences = false,
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
+        )
+
+        if (widoczne.isEmpty()) {
+            Text(
+                "Żadne danie nie pasuje do „${szukaj.trim()}\"",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp, start = 4.dp)
+            )
+        }
+
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(widoczne, key = { "posilek-${it.id}" }) { recipe ->
                 MealRow(recipe) { onEdit(recipe) }
             }
         }
     }
 }
 
-/** Danie jako karta - nazwa, skład w pigułkach i kalorie na porcję albo na 100 g. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/**
+ * Danie jako karta: nazwa, skład, kalorie na porcję i pasek makro.
+ *
+ * Kalorie na porcję, nie na sto gramów - danie się nakłada, nie waży.
+ * Danie bez podziału pokazuje całość. Skład to nazwy składników w jednej
+ * linijce: „4 składniki" nie mówiło, która to owsianka.
+ */
 @Composable
 private fun MealRow(recipe: Recipe, onClick: () -> Unit) {
-    val per100 = Recipes.per100(recipe)
-    AppCard(Modifier.padding(vertical = 4.dp), onClick = onClick) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBadge(androidx.compose.material.icons.Icons.Filled.RestaurantMenu, MaterialTheme.colorScheme.secondary)
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(
-                    recipe.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                )
-                androidx.compose.foundation.layout.FlowRow(
-                    Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TagPill("${recipe.items.size} ${skladnikow(recipe.items.size)}")
-                    TagPill("%.0f g".format(Recipes.effectiveWeight(recipe)))
-                    recipe.portions?.takeIf { it > 0 }?.let { TagPill(plural(it, "porcja", "porcje", "porcji")) }
+    val porcje = recipe.portions?.takeIf { it > 1 }
+    val calosc = Recipes.totals(recipe.items)
+    val porcja = if (porcje != null) calosc.scaled(1.0 / porcje) else calosc
+    AppCard(onClick = onClick) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        recipe.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        recipe.items.joinToString(" · ") { it.foodName },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.End) {
+                    Text(
+                        "%.0f".format(porcja.kcal),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (porcje != null) "kcal / porcja" else "kcal / całość",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            Text(
-                if (per100 == null) "-" else "%.0f".format(per100.kcal),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                modifier = Modifier.padding(start = 8.dp)
-            )
-            Text(
-                " kcal\n/100 g",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            MacroBar(porcja, Modifier.padding(top = 12.dp, bottom = 8.dp))
+            MacroLegend(
+                porcja,
+                trailing = if (porcje != null) plural(porcje, "porcja", "porcje", "porcji")
+                else "%.0f g".format(Recipes.effectiveWeight(recipe))
             )
         }
     }
@@ -160,33 +251,136 @@ internal fun MealEditorView(
     status: String?,
     favorites: Set<Long>,
     onScan: suspend () -> Food?,
+    /** Formularz nowego produktu; zapisany wraca jako wybrany składnik. */
+    onNewProduct: suspend () -> Food?,
+    onFavorite: (Food) -> Unit,
     onSave: (Recipe) -> Unit,
     onDelete: (Long) -> Unit,
     onBack: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var nazwa by remember { mutableStateOf(startFrom?.name.orEmpty()) }
-    var porcje by remember {
-        mutableStateOf(startFrom?.portions?.takeIf { it > 0 }?.toString().orEmpty())
-    }
+    // Porcje jako liczba z plusem i minusem, nie pole tekstowe. Jedna porcja
+    // to całe danie - tak samo jak brak podziału, więc zapisuje się jako brak.
+    val porcjeStart = startFrom?.portions?.takeIf { it > 0 } ?: 1
+    var porcje by remember { mutableStateOf(porcjeStart) }
     val skladniki = remember { startFrom?.items.orEmpty().toMutableStateList() }
     var szukanie by remember { mutableStateOf(false) }
+    // Produkty składników z porcjami - po to, żeby ilość brzmiała „2 × sztuka",
+    // a nie „100 g", i żeby poprawka ilości miała te same jednostki.
+    var produkty by remember { mutableStateOf<Map<Long, Food>>(emptyMap()) }
+    var poprawiany by remember { mutableStateOf<Pair<Int, Food>?>(null) }
+    var pokretloPorcji by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val ids = startFrom?.items.orEmpty().map { it.foodId }.distinct()
+        if (ids.isNotEmpty()) {
+            produkty = withContext(Dispatchers.IO) {
+                ids.mapNotNull { id -> repos.foods.byId(id)?.let { id to it } }.toMap()
+            }
+        }
+    }
 
     val podglad = Recipe(
         id = startFrom?.id ?: 0,
         name = nazwa,
         cookedG = startFrom?.cookedG,
-        portions = porcje.trim().toIntOrNull()?.takeIf { it > 0 },
+        portions = porcje.takeIf { it > 1 },
         foodId = startFrom?.foodId,
         items = skladniki.toList()
     )
-    val per100 = Recipes.per100(podglad)
     val calosc = Recipes.totals(skladniki.toList())
+    val porcja = if (porcje > 1) calosc.scaled(1.0 / porcje) else calosc
     // Zapis zablokowany bez nazwy i bez skladnikow, bo jedno i drugie
     // daje wiersz, ktorego nie da sie potem znalezc ani policzyc.
     val mozna = nazwa.isNotBlank() && skladniki.isNotEmpty()
 
-    // aboveKeyboard, bo klawiatura jest tu podniesiona przez wiekszosc czasu -
-    // nazwa, gramatura i szukanie skladnika to trzy pola tekstowe pod rzad.
+    // Szkic rozni sie od tego, z czym edytor wystartowal. Porownanie, nie
+    // flaga "cos dotknieto": dodany i usuniety skladnik to brak zmian.
+    val zmienione = nazwa != startFrom?.name.orEmpty() ||
+        porcje != porcjeStart ||
+        skladniki.toList() != startFrom?.items.orEmpty()
+    // Przejscie, ktore czeka na odpowiedz "zapisac czy nie".
+    var wychodzenie by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Odpowiedz juz padla. Przejscie na inna zakladke zwija jeszcze Kalorie
+    // (licznik reselect opuszczanej zakladki), a FoodScreen pyta wtedy przez
+    // ten sam guard - bez tego pytanie wracalo drugi raz, nad Waga.
+    var zalatwione by remember { mutableStateOf(false) }
+    val pytaj = zmienione && !zalatwione
+
+    /** Wyjscie z dania: od razu, chyba ze szkic ma niezapisane zmiany. */
+    fun wyjdz(dalej: () -> Unit) {
+        if (pytaj) wychodzenie = dalej else dalej()
+    }
+
+    // Wyjscie bez pytania gubilo cale danie: wstecz albo zakladka w polowie
+    // skladania i piec wybranych produktow przepadalo po cichu. Pytamy tak
+    // samo jak Profil i edytor jednostki - przy strzalce w naglowku, przy
+    // systemowym wstecz, przy przejsciu na inna zakladke (LeaveGuard)
+    // i przy ponownym dotknieciu Kalorii (FoodScreen idzie przez ten sam guard).
+    val guard = LocalLeaveGuard.current
+    val pytajTeraz by rememberUpdatedState(pytaj)
+    DisposableEffect(guard) {
+        guard.ask = { dalej ->
+            if (pytajTeraz) {
+                wychodzenie = dalej
+                true
+            } else false
+        }
+        onDispose { guard.ask = null }
+    }
+    // Przy wyborze skladnika wstecz obsluguje SkladnikiSearch - wraca do
+    // dania, nie wyrzuca z niego.
+    ScreenBackHandler(enabled = !szukanie) { wyjdz(onBack) }
+
+    wychodzenie?.let { dalej ->
+        UnsavedChangesDialog(
+            canSave = mozna,
+            onStay = { wychodzenie = null },
+            onSave = {
+                wychodzenie = null
+                zalatwione = true
+                onSave(podglad.copy(name = nazwa.trim()))
+                dalej()
+            },
+            onDiscard = {
+                wychodzenie = null
+                zalatwione = true
+                dalej()
+            }
+        )
+    }
+
+    // Wybieranie skladnika zajmuje CALY ekran - nazwa i porcje dania znikaja
+    // na ten czas. Pod polami lista produktow miescila dwie pozycje: klawiatura
+    // zabiera okolo 1150 pikseli z 2400, a pola dania jeszcze 800.
+    if (szukanie) {
+        SkladnikiSearch(
+            repos = repos,
+            dish = nazwa.trim(),
+            status = status,
+            favorites = favorites,
+            onFavorite = onFavorite,
+            onScan = onScan,
+            onNewProduct = onNewProduct,
+            onAdd = { wybrane ->
+                wybrane.forEach { p ->
+                    skladniki += RecipeItem(
+                        foodId = p.food.id,
+                        grams = p.grams,
+                        foodName = p.food.name,
+                        per100 = p.food.per100
+                    )
+                }
+                produkty = produkty + wybrane.associate { it.food.id to it.food }
+                szukanie = false
+            },
+            onBack = { szukanie = false }
+        )
+        return
+    }
+
+    // aboveKeyboard, bo klawiatura podnosi sie tu przy nazwie.
     //
     // Dziala, bo MainActivity wola enableEdgeToEdge() - bez tego okno samo
     // przesuwa zawartosc i te wstawki sa zerowe.
@@ -199,142 +393,201 @@ internal fun MealEditorView(
         // przewija sie i nie dzieli miejsca z niczym.
         SubScreenHeader(
             if (startFrom == null) "Nowe danie" else "Danie",
-            "Składniki, porcje i kalorie",
-            onBack,
-            trailing = if (szukanie) null else {
-                {
-                    Button(
-                        onClick = { onSave(podglad.copy(name = nazwa.trim())) },
-                        enabled = mozna
-                    ) { Text("Zapisz") }
-                }
+            null,
+            { wyjdz(onBack) },
+            trailing = {
+                Button(
+                    onClick = { onSave(podglad.copy(name = nazwa.trim())) },
+                    enabled = mozna
+                ) { Text("Zapisz") }
             }
         )
-
-        // Wybieranie skladnika zajmuje CALY ekran - nazwa i waga dania
-        // znikaja na ten czas.
-        //
-        // Stalo to nizej, pod obydwoma polami, i lista produktow miescila
-        // wtedy dwie pozycje. Rachunek jest prosty: klawiatura zabiera
-        // okolo 1150 pikseli z 2400, a tytul plus dwa pola plus naglowek
-        // i wyszukiwarka zjadaja z reszty jeszcze 800. Na liste zostawalo
-        // tyle, co nic - a przy wybieraniu produktu nazwa dania i tak nie
-        // jest do niczego potrzebna.
-        if (szukanie) {
-            SkladnikPicker(
-                repos = repos,
-                status = status,
-                favorites = favorites,
-                onScan = onScan,
-                onPick = { food, gramy ->
-                    skladniki += RecipeItem(
-                        foodId = food.id,
-                        grams = gramy,
-                        foodName = food.name,
-                        per100 = food.per100
-                    )
-                    szukanie = false
-                },
-                onBack = { szukanie = false }
-            )
-            return@Column
-        }
 
         // Cala reszta w jednej przewijanej liscie, razem z polami.
         //
         // Pola staly nad lista, podsumowanie i przyciski pod nia, a lista
         // brala to, co zostalo. Z klawiatura nie zostawalo nic i to, co
         // stalo pod lista, sciskalo sie zamiast schowac.
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            item(key = "pola") {
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 16.dp)
+        ) {
+            // Wynik na samej gorze, nie pod lista skladnikow: to po niego sie
+            // tu przychodzi, a przy dziesieciu skladnikach lezal pod ekranem.
+            item(key = "wynik") {
+                AppCard {
+                    Column(Modifier.padding(14.dp)) {
+                        if (skladniki.isEmpty()) {
+                            Text(
+                                "Dodaj składniki - kalorie i makro policzą się same.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    "%.0f".format(porcja.kcal),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    if (porcje > 1) " kcal / porcja" else " kcal",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 4.dp).weight(1f)
+                                )
+                                if (porcje > 1) {
+                                    Text(
+                                        "całe: %.0f kcal".format(calosc.kcal),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 6.dp)
+                                    )
+                                }
+                            }
+                            MacroBar(porcja, Modifier.padding(top = 10.dp, bottom = 8.dp))
+                            // Porcja to waga dania podzielona przez liczbe porcji -
+                            // patrz [Recipes.portionWeight].
+                            MacroLegend(
+                                porcja,
+                                trailing = Recipes.portionWeight(podglad)
+                                    ?.let { "porcja %.0f g".format(it) }
+                                    ?: "%.0f g".format(Recipes.effectiveWeight(podglad))
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "nazwa") {
                 TextLine(
                     value = nazwa,
                     onValueChange = { nazwa = it },
                     label = { Text("Nazwa") },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp)
                 )
-
-                // "Na ile porcji", nie "waga po ugotowaniu".
-                //
-                // Pytanie o wage gotowego dania brzmi sensownie, dopoki nie
-                // stanie sie nad garnkiem: trzeba go zwazyc, odjac wage garnka
-                // i zrobic to przed nalozeniem. "Wychodza z tego cztery obiady"
-                // wie sie od razu, bez wagi kuchennej. Porcja to waga dania
-                // podzielona przez te liczbe - patrz [Recipes.portionWeight].
-                OutlinedTextField(
-                    value = porcje,
-                    onValueChange = { porcje = it.filter(Char::isDigit) },
-                    label = { Text("Na ile porcji (opcjonalnie)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
-                )
-
-                OutlinedButton(
-                    onClick = { szukanie = true },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Dodaj składnik") }
-
-                Spacer(Modifier.height(6.dp))
             }
 
-            items(skladniki.size, key = { "skladnik-$it" }) { i ->
-                val item = skladniki[i]
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(item.foodName, style = MaterialTheme.typography.bodyMedium)
+            // "Na ile porcji", nie "waga po ugotowaniu".
+            //
+            // Pytanie o wage gotowego dania brzmi sensownie, dopoki nie stanie
+            // sie nad garnkiem: trzeba go zwazyc, odjac wage garnka i zrobic to
+            // przed nalozeniem. "Wychodza z tego cztery obiady" wie sie od razu.
+            item(key = "porcje") {
+                AppCard {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Na ile porcji", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (porcje > 1) "Tyle razy to zjesz" else "Całe danie na raz",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        RoundIconButton(
+                            Icons.Filled.Remove, "Mniej porcji",
+                            onClick = { porcje = (porcje - 1).coerceAtLeast(1) },
+                            enabled = porcje > 1
+                        )
                         Text(
-                            "%.0f g · %.0f kcal".format(
-                                item.grams,
-                                item.per100.scaled(item.grams / 100.0).kcal
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            porcje.toString(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier
+                                .tap { pokretloPorcji = true }
+                                .widthIn(min = 40.dp)
+                                .padding(vertical = 8.dp)
+                        )
+                        RoundIconButton(
+                            Icons.Filled.Add, "Więcej porcji",
+                            onClick = { porcje = (porcje + 1).coerceAtMost(50) }
                         )
                     }
-                    TextButton(onClick = { skladniki.removeAt(i) }) { Text("Usuń") }
                 }
             }
 
-            if (skladniki.isNotEmpty()) {
-                item(key = "suma") {
-                    AppCard(Modifier.padding(vertical = 6.dp)) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(
-                                "Całe danie: %.0f kcal · B %.0f · W %.0f · T %.0f".format(
-                                    calosc.kcal, calosc.proteinG, calosc.carbsG, calosc.fatG
-                                ),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            // Porcja na wierzchu, nad wartosciami na sto gramow:
-                            // jesli podzieliles danie, to wlasnie porcja jest tym,
-                            // co faktycznie nakladasz, a sto gramow to przelicznik.
-                            Recipes.portionWeight(podglad)?.let { waga ->
-                                val porcja = per100?.scaled(waga / 100.0)
-                                if (porcja != null) {
-                                    Text(
-                                        "Porcja (%.0f g): %.0f kcal · B %.0f · W %.0f · T %.0f".format(
-                                            waga, porcja.kcal, porcja.proteinG,
-                                            porcja.carbsG, porcja.fatG
-                                        ),
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
+            item(key = "naglowek") {
+                GroupLabel(if (skladniki.isEmpty()) "Składniki" else "Składniki · ${skladniki.size}")
+            }
+
+            // Skladniki w jednej karcie, wiersz pod wierszem. Dotkniecie
+            // poprawia ilosc - wczesniej dalo sie tylko usunac i dodac od nowa.
+            item(key = "skladniki") {
+                AppCard {
+                    skladniki.forEachIndexed { i, item ->
+                        if (i > 0) androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val produkt = produkty[item.foodId]
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .tap(RoundedCornerShape(0.dp)) {
+                                    scope.launch {
+                                        val f = produkt ?: withContext(Dispatchers.IO) { repos.foods.byId(item.foodId) }
+                                        if (f != null) {
+                                            produkty = produkty + (f.id to f)
+                                            poprawiany = i to f
+                                        }
+                                    }
                                 }
-                            }
-                            per100?.let {
+                                .padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                                 Text(
-                                    "Na 100 g: %.0f kcal · B %.0f · W %.0f · T %.0f".format(
-                                        it.kcal, it.proteinG, it.carbsG, it.fatG
-                                    ),
+                                    item.foodName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    produkt?.let { amountLabel(amountUnits(it), item.grams) }
+                                        ?: "%.0f g".format(item.grams),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Text(
+                                "%.0f kcal".format(item.per100.scaled(item.grams / 100.0).kcal),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                            androidx.compose.material3.IconButton(onClick = { skladniki.removeAt(i) }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Usuń ${item.foodName}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
+                    }
+                    if (skladniki.isNotEmpty()) {
+                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .tap(RoundedCornerShape(0.dp)) { szukanie = true }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            "Dodaj składniki",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 10.dp)
+                        )
                     }
                 }
             }
@@ -344,192 +597,153 @@ internal fun MealEditorView(
             // do trafienia w zly.
             if (startFrom != null && startFrom.id > 0) {
                 item(key = "usun") {
-                    OutlinedButton(
+                    TextButton(
                         onClick = { onDelete(startFrom.id) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp)
+                        modifier = Modifier.fillMaxWidth().padding(top = 20.dp).height(48.dp)
                     ) { Text("Usuń danie", color = MaterialTheme.colorScheme.error) }
                 }
             }
-            item(key = "dol") { Spacer(Modifier.height(16.dp)) }
         }
+    }
+
+    poprawiany?.let { (i, food) ->
+        val item = skladniki.getOrNull(i)
+        if (item == null) {
+            poprawiany = null
+        } else {
+            PortionSheet(
+                food = food,
+                meal = null,
+                lastGrams = null,
+                startGrams = item.grams,
+                confirmLabel = "Zapisz ilość",
+                onAdd = { gramy ->
+                    skladniki[i] = item.copy(grams = gramy)
+                    poprawiany = null
+                },
+                onDismiss = { poprawiany = null }
+            )
+        }
+    }
+
+    if (pokretloPorcji) {
+        NumberEntrySheet(
+            title = "Na ile porcji",
+            initial = porcje.toDouble(),
+            kind = NumberKind.COUNT,
+            max = 50.0,
+            onDismiss = { pokretloPorcji = false },
+            onPick = { porcje = it.toInt().coerceAtLeast(1); pokretloPorcji = false }
+        )
     }
 }
 
 /**
- * Wybór składnika: produkt i jego gramatura.
+ * Wybór składników - ten sam ekran, co dodawanie do posiłku ([FoodSearchView]).
  *
- * Osobna, mniejsza wyszukiwarka zamiast [FoodSearchView]: tamta zna posiłek
- * dnia, zaznaczanie kilku naraz i szybki wpis, a tutaj żadna z tych rzeczy
- * nie ma sensu - dokładasz pozycję do dania, nie do dziennika. Filtry są dwa,
- * wszystkie i ulubione: danie składa się z produktów, więc filtr dań byłby
- * tu trzecim przyciskiem do niczego.
+ * Była tu osobna, mniejsza wyszukiwarka: dwa filtry, bez ostatnio jedzonych,
+ * bez porcji i po jednym produkcie na wejście. Owsianka z pięcioma dodatkami
+ * to było pięć wejść i pięć razy szukanie od nowa, a dwa jajka trzeba było
+ * przeliczać na gramy w głowie. Teraz działa tak samo jak przy śniadaniu:
+ * dotknięcie otwiera okienko porcji, pole z prawej zaznacza z domyślną
+ * ilością, a przycisk nad listą dopisuje wszystkie zaznaczone naraz.
+ *
+ * Domyślna ilość to pierwsza porcja produktu (sztuka, kromka), a nie ostatnia
+ * gramatura z dziennika: ta mówi, ile się zjadło na raz, a nie ile idzie do
+ * garnka.
  */
 @Composable
-private fun ColumnScope.SkladnikPicker(
+private fun SkladnikiSearch(
     repos: NutritionRepos,
+    dish: String,
     status: String?,
     favorites: Set<Long>,
+    onFavorite: (Food) -> Unit,
     onScan: suspend () -> Food?,
-    onPick: (Food, Double) -> Unit,
+    onNewProduct: suspend () -> Food?,
+    onAdd: (List<Picked>) -> Unit,
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
     var filtr by remember { mutableStateOf(FoodScope.ALL) }
-    var wyniki by remember { mutableStateOf<List<Food>>(emptyList()) }
-    var startowe by remember { mutableStateOf<List<Food>>(emptyList()) }
-    var wybrany by remember { mutableStateOf<Food?>(null) }
-    var gramy by remember { mutableStateOf("100") }
+    var zaznaczone by remember { mutableStateOf<Map<Long, Picked>>(emptyMap()) }
+    // Produkt w okienku porcji i to, czy okienko ustawia ilosc w zaznaczeniu.
+    var okienko by remember { mutableStateOf<Food?>(null) }
+    var doZaznaczenia by remember { mutableStateOf(false) }
 
-    LaunchedEffect(filtr) {
-        startowe = withContext(Dispatchers.IO) {
-            repos.foods.listed(filtr, if (filtr == FoodScope.ALL) 20 else 200)
+    // Wstecz wraca do dania - nie wyrzuca z niego razem ze skladnikami.
+    ScreenBackHandler(onBack = onBack)
+
+    // Porcje dociagane dopiero przy wyborze, tak jak przy posilku - lista
+    // wynikow ich nie niesie.
+    suspend fun pelny(food: Food): Food =
+        withContext(Dispatchers.IO) { repos.foods.byId(food.id) } ?: food
+
+    fun otworz(food: Food) {
+        scope.launch {
+            doZaznaczenia = zaznaczone.isNotEmpty()
+            okienko = pelny(food)
         }
     }
 
-    // To samo odczekanie, co przy szukaniu do dziennika - patrz
-    // [FoodSearchView]. Bez niego kazda litera to zapytanie po katalogu.
-    LaunchedEffect(query, filtr) {
-        if (query.isBlank()) {
-            wyniki = emptyList()
-            return@LaunchedEffect
-        }
-        delay(180)
-        wyniki = withContext(Dispatchers.IO) { repos.foods.search(query, 30, filtr) }
-    }
-
-    val wybor = wybrany
-    if (wybor != null) {
-        Text(wybor.name, style = MaterialTheme.typography.bodyLarge)
-        Text(
-            "%.0f kcal/100 g".format(wybor.per100.kcal),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        // Przyciski nad polem, nie pod nim - pod polem leza za klawiatura.
-        Row(
-            Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TextButton(onClick = { wybrany = null }) { Text("Wróć") }
-            Button(
-                onClick = { gramy.liczba()?.let { onPick(wybor, it) } },
-                enabled = (gramy.liczba() ?: 0.0) > 0.0,
-                modifier = Modifier.weight(1f)
-            ) { Text("Dodaj") }
-        }
-        OutlinedTextField(
-            value = gramy,
-            onValueChange = { gramy = it },
-            label = { Text("Ile gramów") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-        )
-        return
-    }
-
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("Składnik", style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = onBack) { Text("Anuluj") }
-    }
-
-    // Skanowanie takze tutaj, nie tylko przy wpisie do dziennika.
-    //
-    // Danie sklada sie glownie z rzeczy, ktore stoja w szafce w opakowaniu -
-    // platki, jogurt, maslo orzechowe. Szukanie ich po nazwie znaczy
-    // zgadywanie, jak producent je nazwal, a kod kreskowy lezy na stole obok.
-    // Kod, ktorego nigdzie nie ma, otwiera wpisanie nowego produktu - patrz
-    // `scanIngredient` w [FoodScreen].
-    Button(
-        onClick = { scope.launch { onScan()?.let { wybrany = it } } },
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-    ) { Text("Skanuj kod") }
-
-    status?.let {
-        Text(
-            it,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 6.dp)
-        )
-    }
-
-    TextLine(
-        value = query,
-        onValueChange = { query = it },
-        label = { Text("Szukaj produktu") },
-        sentences = false,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-    )
-
-    val filtry = listOf(FoodScope.ALL, FoodScope.FAVORITES)
-    SegmentedTabs(
-        labels = filtry.map { it.label },
-        selected = filtry.indexOf(filtr),
-        onSelect = { filtr = filtry[it] }
-    )
-
-    // Lista bierze to, co zostalo, zamiast stalej wysokosci.
-    //
-    // Mialo tu heightIn(max = 420.dp) i wygladalo dobrze do momentu, w ktorym
-    // imePadding() podnioslo caly ekran nad klawiature: na liscie zostawaly
-    // dwie pozycje, a reszta miejsca stala pusta pod spodem. Dlatego ta
-    // funkcja jest rozszerzeniem ColumnScope - inaczej weight() nie istnieje.
-    val lista = (if (query.isBlank()) startowe else wyniki)
-        .let { l -> if (filtr == FoodScope.FAVORITES) l.filter { it.id in favorites } else l }
-    if (lista.isEmpty() && query.isBlank() && filtr == FoodScope.FAVORITES) {
-        Text(
-            "Nie masz jeszcze ulubionych. Gwiazdkę daje się przy produkcie " +
-                "w dodawaniu do posiłku.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 10.dp)
-        )
-    }
-    LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
-        // Wiersze tej samej wielkości co przy dodawaniu do posiłku - drobne,
-        // ciasne wiersze trudno było trafić palcem, a to ta sama czynność.
-        itemsIndexed(lista, key = { _, it -> "skladnik-produkt-${it.id}" }) { i, food ->
-            if (i > 0) androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .tap { wybrany = food }
-                    .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        food.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                    )
-                    food.brand?.takeIf { it.isNotBlank() }?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+    FoodSearchView(
+        title = "Składniki",
+        subtitle = if (dish.isBlank()) "Dodaj do dania" else "Dodaj do dania: $dish",
+        repos = repos,
+        // Gdy cos jest juz zaznaczone, dotkniecie ustawia ilosc w zaznaczeniu -
+        // dodanie od razu przerwaloby skladanie w polowie, jak przy posilku.
+        onPick = { otworz(it) },
+        onScan = { scope.launch { onScan()?.let { otworz(it) } } },
+        onQuickAdd = null,
+        onMyMeals = null,
+        onNewDish = null,
+        onNewProduct = { scope.launch { onNewProduct()?.let { otworz(it) } } },
+        onBack = onBack,
+        scope = filtr,
+        onScope = { filtr = it },
+        favorites = favorites,
+        onFavorite = onFavorite,
+        selected = zaznaczone,
+        onToggle = { food ->
+            if (zaznaczone.containsKey(food.id)) {
+                zaznaczone = zaznaczone - food.id
+            } else {
+                scope.launch {
+                    val full = pelny(food)
+                    val units = amountUnits(full)
+                    val gramy = units.getOrNull(1)?.gramsPerUnit ?: 100.0
+                    zaznaczone = zaznaczone + (food.id to Picked(full, gramy, amountLabel(units, gramy)))
                 }
-                Text(
-                    "%.0f kcal/100 g".format(food.per100.kcal),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
             }
-        }
+        },
+        // Kolejnosc zaznaczania zostaje kolejnoscia skladnikow.
+        onAddSelected = { onAdd(zaznaczone.values.toList()) },
+        onClearSelected = { zaznaczone = emptyMap() },
+        status = status,
+        dishes = false
+    )
+
+    okienko?.let { food ->
+        val wZaznaczeniu = doZaznaczenia
+        PortionSheet(
+            food = food,
+            meal = null,
+            lastGrams = null,
+            startGrams = if (wZaznaczeniu) zaznaczone[food.id]?.grams else null,
+            confirmLabel = if (wZaznaczeniu) "Zaznacz" else "Dodaj do dania",
+            favorite = food.id in favorites,
+            onFavorite = { onFavorite(food) },
+            onDismiss = { okienko = null; doZaznaczenia = false },
+            onAdd = { gramy ->
+                val p = Picked(food, gramy, amountLabel(amountUnits(food), gramy))
+                okienko = null
+                doZaznaczenia = false
+                if (wZaznaczeniu) zaznaczone = zaznaczone + (food.id to p)
+                else onAdd(listOf(p))
+            }
+        )
     }
 }
-
-/** Liczba z pola tekstowego; przecinek dziesiętny jak kropka. */
-private fun String.liczba(): Double? =
-    trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
 
 private fun skladnikow(n: Int): String = when {
     n == 1 -> "składnik"

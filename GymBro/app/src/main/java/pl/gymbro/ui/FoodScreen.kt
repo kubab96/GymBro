@@ -213,6 +213,18 @@ fun FoodScreen() {
         }
     }
 
+    /** Formularz nowego produktu dla dania; zwraca zapisany albo null po Anuluj. */
+    suspend fun askIngredient(nowy: NewIngredient): Food? {
+        newIngredient = nowy
+        return try {
+            nowy.answer.await()
+        } finally {
+            // Edytor zamkniety w trakcie (wstecz, zakladka) anuluje czekanie -
+            // formularz nie moze zostac na ekranie bez nikogo, kto czeka.
+            if (newIngredient === nowy) newIngredient = null
+        }
+    }
+
     /**
      * Skanowanie **składnika dania**, nie wpisu do dziennika.
      *
@@ -271,14 +283,7 @@ fun FoodScreen() {
             }
         }
 
-        newIngredient = nowy
-        return try {
-            nowy.answer.await()
-        } finally {
-            // Edytor zamkniety w trakcie (wstecz, zakladka) anuluje czekanie -
-            // formularz nie moze zostac na ekranie bez nikogo, kto czeka.
-            if (newIngredient === nowy) newIngredient = null
-        }
+        return askIngredient(nowy)
     }
 
     fun scan(meal: Meal) {
@@ -300,12 +305,19 @@ fun FoodScreen() {
 
     // Naciśnięcie otwartej zakładki wraca do dzisiejszego dnia i zwija
     // szukanie - tak jak każda inna zakładka zwija się do widoku głównego.
+    //
+    // Przez LeaveGuard, bo otwarte danie z niezapisanymi zmianami najpierw
+    // pyta - zwiniecie go bez pytania gubilo cale skladanie.
+    val guard = LocalLeaveGuard.current
     TabReselectHandler {
-        searchFor = null
-        myMeals = false
-        recipeNew = false
-        editingRecipe = null
-        day = todayEpochDay()
+        val zwin = {
+            searchFor = null
+            myMeals = false
+            recipeNew = false
+            editingRecipe = null
+            day = todayEpochDay()
+        }
+        if (guard.ask?.invoke(zwin) != true) zwin()
     }
     // Wstecz cofa o JEDEN ekran, nie do dziennika. Edytor wraca do listy
     // posilkow, lista do szukania, szukanie do dnia - inaczej pomylkowe
@@ -327,6 +339,8 @@ fun FoodScreen() {
             status = status,
             favorites = favorites,
             onScan = { scanIngredient() },
+            onNewProduct = { askIngredient(NewIngredient(null, null, null)) },
+            onFavorite = { toggleFavorite(it) },
             onSave = { recipe ->
                 scope.launch {
                     Busy.track {
@@ -363,7 +377,7 @@ fun FoodScreen() {
         )
     } else if (meal != null) {
         FoodSearchView(
-            meal = meal,
+            title = meal.label,
             repos = repos,
             // Porcje i ostatnia gramatura dociągane dopiero przy wyborze:
             // przy liście wyników byłoby to kilkadziesiąt zapytań na każde
@@ -439,7 +453,7 @@ fun FoodScreen() {
 
     picking?.let { (food, m) ->
         val wZaznaczeniu = pickingForSelection
-        PortionDialog(
+        PortionSheet(
             food = food,
             meal = m,
             lastGrams = pickingLastGrams,
@@ -453,7 +467,7 @@ fun FoodScreen() {
                     selected = selected + (food.id to Picked(food, grams, amountLabel(amountUnits(food), grams)))
                     picking = null
                     pickingForSelection = false
-                    return@PortionDialog
+                    return@PortionSheet
                 }
                 scope.launch {
                     withContext(Dispatchers.IO) {
@@ -590,14 +604,7 @@ fun FoodScreen() {
  * pod spodem, w posiłku, a długa nazwa z Open Food Facts nie mieściła się
  * w jednej linijce potwierdzenia.
  */
-private fun addedTo(meal: Meal): String = "Dodano do " + when (meal) {
-    Meal.BREAKFAST -> "śniadania"
-    Meal.SECOND_BREAKFAST -> "drugiego śniadania"
-    Meal.LUNCH -> "obiadu"
-    Meal.AFTERNOON -> "podwieczorku"
-    Meal.DINNER -> "kolacji"
-    Meal.SNACKS -> "przekąsek"
-}
+private fun addedTo(meal: Meal): String = "Dodano do " + mealGenitive(meal)
 
 /**
  * Produkt do wpisania ręcznie, razem z tym, co już o nim wiadomo.
@@ -618,7 +625,8 @@ private data class NewProduct(
  * produkt albo null po Anuluj - na to czeka `scanIngredient`.
  */
 private class NewIngredient(
-    val barcode: String,
+    /** null przy "Nowy produkt" bez skanu. */
+    val barcode: String?,
     val name: String?,
     val brand: String?
 ) {

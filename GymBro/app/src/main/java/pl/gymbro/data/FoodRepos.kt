@@ -590,8 +590,12 @@ class RecipeRepository(context: Context) {
         foodId = c.longOrNull("food_id")
     )
 
+    /**
+     * Najnowsze na górze. Po zapisie nowego dania wraca się do tej listy
+     * i szuka go wzrokiem - alfabetycznie lądowało w środku.
+     */
     fun all(): List<Recipe> =
-        db.readableDatabase.rawQuery("SELECT * FROM recipe ORDER BY name", null)
+        db.readableDatabase.rawQuery("SELECT * FROM recipe ORDER BY id DESC", null)
             .mapAll(::from)
 
     fun byId(id: Long): Recipe? =
