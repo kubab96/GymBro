@@ -643,62 +643,6 @@ private fun LineChart(points: List<Pair<Long, Double>>, highlight: List<Boolean>
     }
 }
 
-// ---- Objętość ------------------------------------------------------------
-
-@Composable
-private fun MuscleRow(muscle: String, sets: Int, previous: Int) {
-    val level = VolumeLandmarks.level(sets)
-    val color = when (level) {
-        VolumeLandmarks.Level.NONE, VolumeLandmarks.Level.LOW -> MaterialTheme.colorScheme.tertiary
-        VolumeLandmarks.Level.PRODUCTIVE -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.secondary
-    }
-    val diff = sets - previous
-
-    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(muscle, style = MaterialTheme.typography.bodyLarge)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (previous > 0 && diff != 0) {
-                    Text(
-                        if (diff > 0) "+$diff " else "$diff ",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text("$sets", style = MaterialTheme.typography.titleMedium, color = color)
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            val fraction = (sets.toFloat() / VolumeLandmarks.CHART_MAX).coerceIn(0.02f, 1f)
-            Box(
-                Modifier
-                    .fillMaxWidth(fraction)
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(color)
-            )
-        }
-        Text(
-            VolumeLandmarks.describe(sets),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 3.dp)
-        )
-    }
-}
-
 @Composable
 private fun EmptyBox(text: String) {
     Card(

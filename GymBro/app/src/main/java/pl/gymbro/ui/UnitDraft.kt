@@ -38,6 +38,13 @@ internal class UnitDraft(plan: Plan) {
 
     var items by mutableStateOf<List<PlanItem>>(emptyList())
         private set
+
+    /**
+     * Pozycje tak, jak leżą w bazie - „przed" dla ostrzeżeń licznika serii
+     * (`gym/PlanVolume.warnings`). Po zapisie przestawiają się same, więc
+     * zapisana zmiana przestaje ostrzegać.
+     */
+    val savedItems: List<PlanItem> get() = original
     var name by mutableStateOf(plan.name)
     var loaded by mutableStateOf(false)
         private set
@@ -102,6 +109,9 @@ internal class UnitDraft(plan: Plan) {
                 restSec = 120,
                 exerciseName = e.name,
                 equipment = e.equipment,
+                // Bez partii dodane ćwiczenie nie liczyłoby się w liczniku
+                // serii aż do zapisu i ponownego wczytania z bazy.
+                muscleGroup = e.muscleGroup,
                 stepKg = e.stepKg
             )
         }

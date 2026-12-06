@@ -363,7 +363,7 @@ class PlanRepository(context: Context) {
         db.readableDatabase.rawQuery(
             """
             SELECT pi.*, e.name AS ex_name, e.equipment AS ex_equipment,
-                   e.weight_step AS ex_step
+                   e.weight_step AS ex_step, e.muscle_group AS ex_muscle
             FROM plan_item pi
             JOIN exercise e ON e.id = pi.exercise_id
             WHERE pi.plan_id = ?
@@ -384,6 +384,7 @@ class PlanRepository(context: Context) {
         restSec = c.int("rest_sec"),
         exerciseName = c.str("ex_name"),
         equipment = Equipment.fromName(c.str("ex_equipment")),
+        muscleGroup = c.str("ex_muscle"),
         goal = runCatching { TrainingGoal.valueOf(c.str("goal")) }.getOrNull(),
         progress = ProgressMode.fromCode(c.int("no_progress")),
         stepKg = c.dblOrNull("ex_step"),
@@ -532,7 +533,7 @@ class PlanRepository(context: Context) {
         db.readableDatabase.rawQuery(
             """
             SELECT pi.*, e.name AS ex_name, e.equipment AS ex_equipment,
-                   e.weight_step AS ex_step
+                   e.weight_step AS ex_step, e.muscle_group AS ex_muscle
             FROM plan_item pi JOIN exercise e ON e.id = pi.exercise_id
             WHERE pi.adv_kind IS NOT NULL
             ORDER BY pi.plan_id, pi.position
@@ -650,6 +651,25 @@ class SessionRepository(context: Context) {
             "SELECT * FROM session WHERE ended_at IS NOT NULL " +
                 "ORDER BY ended_at DESC LIMIT 1", null
         ).mapAll(::sessionFrom).firstOrNull()?.takeIf { !it.advised }
+
+    /**
+     * Początki treningów od [fromMs] - do tego, ile razy w tygodniu wypada
+     * jednostka planu (`gym/PlanVolume.frequency`).
+     *
+     * Tylko sesje z co najmniej jedną serią roboczą: pusta, porzucona albo
+     * zamknięta przez `closeAbandoned` nie była treningiem. Bez „Treningu
+     * siłowego" z kafelka (`phone_set`) i bez importu z Health Connect -
+     * nie mają jednostek, więc nie mówią nic o tym, jak często robi się A czy B.
+     */
+    fun strengthSessionStarts(fromMs: Long): List<Long> =
+        db.readableDatabase.rawQuery(
+            """
+            SELECT s.started_at AS t FROM session s
+            WHERE s.started_at >= ?
+              AND EXISTS (SELECT 1 FROM set_entry e WHERE e.session_id = s.id AND e.is_warmup = 0)
+            """.trimIndent(),
+            arrayOf(fromMs.toString())
+        ).mapAll { it.long("t") }
 
     fun markAdvised(id: Long): Int =
         db.writable.update(

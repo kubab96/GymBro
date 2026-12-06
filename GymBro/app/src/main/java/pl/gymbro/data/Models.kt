@@ -134,6 +134,12 @@ data class PlanItem(
     // Denormalizowane dla wygody wyświetlania - wypełniane przy odczycie.
     val exerciseName: String = "",
     val equipment: Equipment = Equipment.MACHINE,
+    /**
+     * Partia ćwiczenia - do licznika serii na partię w planie
+     * (`gym/PlanVolume.kt`). Leży w `exercise`, nie w `plan_item`: zapis
+     * pozycji jej nie dotyka.
+     */
+    val muscleGroup: String = "",
 
     /** null = dziedziczy z profilu. */
     val goal: TrainingGoal? = null,

@@ -466,6 +466,13 @@ Z twardym hamulcem: **nie przekraczamy 20 serii tygodniowo na partię**
 Dodatkowo nie dokładamy więcej niż **2 serii tygodniowo na partię** naraz.
 *Tempo jest moją konwencją - literatura go nie podaje.*
 
+Dolny punkt odniesienia: **około 10 serii tygodniowo na partię**.
+*Praktyka trenera (A. Czerw, kanał Pawła Albrechta i odcinek 3LvK1ioFKKw),
+nie wynik badania* - zgodna z dolną granicą zakresu Baz-Valle, ale stamtąd
+nie pochodzi. Wcześniej aplikacja mówiła „za mało" poniżej 6, bez opisanego
+źródła. Z 10 i 20 korzysta licznik serii na partię w Progresie i przy
+edycji planu (`specs/licznik-serii/spec.md`, `data/VolumeLandmarks.kt`).
+
 Szczera uwaga: **dla samej siły dokładanie serii ma słabe uzasadnienie.**
 Schoenfeld 2018 nie znalazł różnicy w sile między 1, 3 a 5 seriami, a Ralston
 daje efekt mały (ES 0.18). Dla masy jest odwrotnie - tam objętość działa
@@ -591,9 +598,10 @@ zapasie kosztuje siłę przez utratę objętości.
 - **Nie rozróżnia ćwiczeń siłowych od masowych.** Literatura rozdziela je
   wyraźnie - ciężar na siłę, objętość na masę. Dopóki plan nie niesie tej
   informacji, traktujemy wszystko jednakowo i tracimy sporo precyzji.
-- **Nie liczy objętości tygodniowej na partię**, bo ćwiczenia nie są
-  przypisane do partii w sposób nadający się do sumowania. Hamulec „20 serii"
-  wymaga tego mapowania.
+- **Nie liczy objętości tygodniowej na partię.** Sumowanie po partiach
+  już jest (`gym/PlanVolume.kt`, od 6.12.2026) - każde ćwiczenie w całości
+  do swojej jednej partii, bez pomocniczych - ale doradca z niego jeszcze
+  nie korzysta. Hamulec „20 serii" czeka na osobną specyfikację.
 - **Nie zna zmęczenia ogólnego.** Spadek powtórzeń wykrywamy per ćwiczenie,
   a nie na poziomie całego treningu czy tygodnia.
 - **Opiera się na RIR, który bywa zaniżany** i którego dokładności nie udało
@@ -809,5 +817,7 @@ Niezrobione:
   w `plan_item` istnieje i silnik ją czyta, ale edytor planu jeszcze jej
   nie pokazuje - na razie wszystkie ćwiczenia dziedziczą cel z profilu.
 - **Hamulec objętości na partię mięśniową.** `MAX_SETS` ogranicza serie
-  w obrębie ćwiczenia, ale sumowania tygodniowego po partiach nie ma, bo
-  ćwiczenia nie są do nich przypisane w sposób nadający się do sumowania.
+  w obrębie ćwiczenia. Sumowanie tygodniowe po partiach już jest
+  (`PlanVolume.weeklySets`, licznik w planie), ale `ProgressionAdvisor`
+  go nie woła - propozycja „dodaj serię" dalej nie patrzy na 20 serii
+  tygodniowo. Do zrobienia osobną specyfikacją.

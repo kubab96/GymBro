@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,7 @@ import pl.gymbro.data.roundKg
 import pl.gymbro.gym.LoadMode
 import pl.gymbro.gym.Loading
 import pl.gymbro.gym.PlateCalculator
+import pl.gymbro.gym.PlanVolume
 
 // ---- Edytor jednostki ---------------------------------------------------------
 
@@ -112,11 +114,26 @@ internal fun UnitEditorScreen(
     var picking by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
+    // Pozostałe jednostki planu i częstotliwość treningów - do licznika serii
+    // na partię. Wczytane raz: w tym ekranie zmienia się tylko ta jednostka.
+    var volumeInput by remember(draft.planId) { mutableStateOf<PlanVolumeInput?>(null) }
+    val volume by remember(draft.planId) {
+        derivedStateOf {
+            val input = volumeInput ?: return@derivedStateOf null
+            // Licznik liczy plan tej jednostki, nie aktywny (W11).
+            val others = input.units.filterKeys { it != draft.planId }.values.toList()
+            val before = PlanVolume.weeklySets(others + listOf(draft.savedItems), input.freq)
+            val after = PlanVolume.weeklySets(others + listOf(draft.items), input.freq)
+            Triple(after, input.freq, PlanVolume.warnings(before, after))
+        }
+    }
+
     LaunchedEffect(draft.planId) {
         val (items, plan) = withContext(Dispatchers.IO) {
             planRepo.items(draft.planId) to planRepo.planById(draft.planId)
         }
         if (plan != null) draft.load(items, plan)
+        volumeInput = withContext(Dispatchers.IO) { loadPlanVolume(context, plan?.programId) }
         // Zajrzenie w jednostkę gasi jej plakietkę, ale propozycje zostają
         // do decyzji. Plakietka przelicza się od razu, nie dopiero po wyjściu
         // z zakładki - inaczej świeciła nad ćwiczeniem, które właśnie oglądasz.
@@ -205,6 +222,16 @@ internal fun UnitEditorScreen(
                 }
                 AddExercisesButton { picking = true }
                 Spacer(Modifier.height(12.dp))
+            }
+
+            // Pod listą, nie nad nią: ćwiczenia są tym, po co się tu wchodzi,
+            // a licznik jest skutkiem ich zmiany (W6). Ostrzeżenie bez partii
+            // na liście też się liczy - usunięte ćwiczenie zabiera partię.
+            val v = volume
+            if (draft.loaded && v != null && (v.first.isNotEmpty() || v.third.isNotEmpty())) {
+                item(key = "partie") {
+                    PlanVolumeCard(v.first, v.second, v.third, Modifier.padding(bottom = 16.dp))
+                }
             }
         }
 

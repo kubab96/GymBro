@@ -96,4 +96,15 @@ class UnitDraftTest {
         d.load(listOf(item(1)), plan)
         assertEquals(5, d.items[0].sets)
     }
+
+    /**
+     * `specs/licznik-serii`, W6: licznik serii w edytorze liczy się ze szkicu.
+     * Bez partii dodane ćwiczenie liczyłoby się dopiero po zapisie.
+     */
+    @Test
+    fun `dodane cwiczenie niesie swoja partie`() {
+        val d = draft(item(1))
+        d.add(listOf(Exercise(id = 50, name = "Wiosłowanie", equipment = Equipment.BARBELL, muscleGroup = "plecy")))
+        assertEquals("plecy", d.items.last().muscleGroup)
+    }
 }

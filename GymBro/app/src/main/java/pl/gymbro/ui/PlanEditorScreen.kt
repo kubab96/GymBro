@@ -57,6 +57,7 @@ import pl.gymbro.data.ProfileRepository
 import pl.gymbro.data.Program
 import pl.gymbro.data.ProgramRepository
 import pl.gymbro.data.UserProfile
+import pl.gymbro.gym.PlanVolume
 
 /**
  * Zakładka Plan: plany → jednostki → ćwiczenia jednostki.
@@ -135,6 +136,9 @@ fun PlanEditorScreen() {
 
     // Ile propozycji czeka w której jednostce - żeby było widać, dokąd iść.
     var adviceByPlan by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+    // Serie tygodniowo na partię całego planu (W18) - liczone razem z listą
+    // jednostek, więc po zapisie szkicu odświeżają się z nią.
+    var volume by remember { mutableStateOf<Pair<Map<String, Int>, PlanVolume.Frequency>?>(null) }
     // Ćwiczenie, do którego skoczyliśmy z historii - rozwinięte i podświetlone.
     var highlight by remember { mutableStateOf<Long?>(null) }
     var inventory by remember { mutableStateOf<Inventory?>(null) }
@@ -160,6 +164,10 @@ fun PlanEditorScreen() {
         val p = openProgram ?: return
         plans = withContext(Dispatchers.IO) { planRepo.plansOf(p.id) }
         adviceByPlan = withContext(Dispatchers.IO) { planRepo.adviceCountByPlan() }
+        volume = withContext(Dispatchers.IO) {
+            val input = loadPlanVolume(context, p.id)
+            PlanVolume.weeklySets(input.units.values.toList(), input.freq) to input.freq
+        }
     }
 
     // Skok z historii prosto do ćwiczenia z propozycją. Bez tego lądowało się
@@ -284,6 +292,7 @@ fun PlanEditorScreen() {
                 onBack = { openProgram = null },
                 plans = plans,
                 adviceByPlan = adviceByPlan,
+                volume = volume,
                 justAdded = justAdded,
                 onOpen = { openPlan = it; highlight = null },
                 onRename = { renamePlanDialog = it },
@@ -416,6 +425,7 @@ private fun UnitList(
     onBack: () -> Unit,
     plans: List<Plan>,
     adviceByPlan: Map<Long, Int>,
+    volume: Pair<Map<String, Int>, PlanVolume.Frequency>?,
     justAdded: Boolean,
     onOpen: (Plan) -> Unit,
     onRename: (Plan) -> Unit,
@@ -478,6 +488,12 @@ private fun UnitList(
                     onRename = { onRename(p) },
                     onDelete = { onDelete(p) }
                 )
+            }
+            // Pod jednostkami, jak w edytorze: jednostki są tym, po co się tu
+            // wchodzi. Bez ostrzeżeń - nic się tu nie zmienia (W18, W9).
+            val v = volume
+            if (v != null && v.first.isNotEmpty()) {
+                item(key = "partie") { PlanVolumeCard(v.first, v.second) }
             }
         }
 

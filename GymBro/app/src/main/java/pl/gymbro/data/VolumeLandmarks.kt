@@ -14,10 +14,16 @@ package pl.gymbro.data
  */
 object VolumeLandmarks {
 
-    /** Poniżej tylu serii bodziec zwykle nie wystarcza do wzrostu. */
-    const val MINIMUM = 6
-
-    /** Typowy zakres produktywny. */
+    /**
+     * Typowy zakres produktywny. Poniżej dolnej granicy bodziec zwykle nie
+     * wystarcza do wzrostu.
+     *
+     * Dolna granica to 10 serii z praktyki trenera (A. Czerw), nie z badań -
+     * `docs/progresja.md`, krok 5. Wcześniej „za mało" zaczynało się od 6,
+     * bez opisanego źródła, a licznik w planie ostrzega od 10: Progres
+     * mówił „w zakresie" o partii, przy której edytor właśnie ostrzegał.
+     * Ten plik jest jedynym miejscem tych liczb (`specs/licznik-serii`, W10).
+     */
     const val PRODUCTIVE_FROM = 10
     const val PRODUCTIVE_TO = 20
 
@@ -28,7 +34,7 @@ object VolumeLandmarks {
 
     fun level(sets: Int): Level = when {
         sets == 0 -> Level.NONE
-        sets < MINIMUM -> Level.LOW
+        sets < PRODUCTIVE_FROM -> Level.LOW
         sets <= PRODUCTIVE_TO -> Level.PRODUCTIVE
         sets <= HIGH + 6 -> Level.HIGH
         else -> Level.VERY_HIGH
