@@ -48,11 +48,16 @@ const VIEW_CONTROL = 3
 const VIEW_START = 4
 const VIEW_STATS = 5
 const VIEW_HEART = 6
-const VIEW_GAPS = 7
+// 7 byl ekranem pominietych, gestem w gore z podsumowania. Pominiete stoja
+// dzis na liscie cwiczen, na bursztynowo - dwa ekrany pod dwoma gestami
+// mylily sie ze soba, a jeden z nich nie chcial dzialac.
 const VIEW_LOG = 8
 const VIEW_FIX = 9
-// Tonaż po ćwiczeniach. Osobny ekran, bo na podsumowaniu nie ma już miejsca -
-// lista nazw wyniosła się stamtąd kiedyś z tego samego powodu.
+// Ćwiczenia po treningu: tonaż, kropki serii, pominięte na bursztynowo.
+// Pod podsumowaniem, przeciągnięciem w górę albo w dół - kierunek nie ma
+// znaczenia, bo innego ekranu przy podsumowaniu już nie ma. Gest tylko
+// w jedną stronę trafiał raz na kilka prób: w karuzeli palec w górę
+// prowadzi niżej, a tutaj lista leżała pod gestem odwrotnym.
 const VIEW_TONS = 10
 
 /**
@@ -120,7 +125,6 @@ const HEART_NUM_SIZE = 96
 const HEART_DIGIT_W = 53
 
 // Tyle nazw mieści się na ekranie braków; reszta idzie w "i jeszcze N".
-const GAP_ROWS = 4
 const TON_ROWS = 6
 // Kropki serii pod nazwą ćwiczenia: tyle, ile serii w planie (albo więcej,
 // gdy dołożono), ale nie więcej niż się zmieści pod nazwą.
@@ -144,7 +148,6 @@ const BUDOWA = {
   [VIEW_DONE]: 'budujPodsumowanie',
   [VIEW_LOG]: 'budujDziennik',
   [VIEW_FIX]: 'budujPoprawke',
-  [VIEW_GAPS]: 'budujBraki',
   [VIEW_TONS]: 'budujTonaz',
   [VIEW_CONTROL]: 'budujSterowanie',
   [VIEW_START]: 'budujStart'
@@ -231,7 +234,6 @@ const STALE_AFTER_MS = 8 * 3600000
 // a wtedy zaslona stoi i widac czarny ekran.
 const ZAPIS_MS = 350
 // Ile czeka uzbrojony przycisk kasowania, zanim sam sie wycofa.
-const FIX_CONFIRM_MS = 4000
 // Ile po ostatniej serii planu czekamy na zapas, zanim pokaze sie
 // podsumowanie. Wybor zapasu przechodzi do podsumowania od razu.
 const KONIEC_MS = 4000
@@ -276,7 +278,6 @@ const COUNT_SIZE = 62
 const SIDE_COLOR = 0x1c2024
 // Tło kafelka podsumowania: ciemniejsze od przycisku powrotu, żeby
 // kafelek nie wyglądał na coś do naciśnięcia.
-const DONE_TILE = 0x14181b
 // Łuk przerwy ubywa krokami po ćwierć stopnia. Krok co stopień (4 px na
 // krawędzi tarczy, trzy razy na sekundę) wciąż było widać jako ucinanie.
 const LUK_KROK_DEG = 0.25
@@ -369,6 +370,10 @@ Page({
     // Wstrzymanie trzymamy lokalnie. null znaczy "co powie telefon";
     // true/false to nasza decyzja, która czeka na potwierdzenie.
     pausedLocal: null,
+    // Chwila wstrzymania na zegarku - stoi od niej seria albo przerwa.
+    pauzaOd: null,
+    // Czy trening wstrzymało wejście na podsumowanie - patrz [pauzaPodsumowania].
+    pauzaPodsumowania: false,
     // Polecenia, które muszą dojść do telefonu. Trening ma iść dalej
     // także bez łączności, a to, co się w nim wydarzyło, ma dojechać
     // samo, kiedy połączenie wróci.
@@ -759,6 +764,8 @@ Page({
           : null,
         wasComplete: this.state.wasComplete,
         pausedLocal: this.state.pausedLocal,
+        pauzaOd: this.state.pauzaOd,
+        pauzaPodsumowania: this.state.pauzaPodsumowania,
         localId: this.state.localId,
         planId: this.state.planId,
         startedAt: this.state.startedAt,
@@ -857,6 +864,8 @@ Page({
     this.restoreHeavy(sessionId, zPlanem)
     const p = zapis.pausedLocal
     this.state.pausedLocal = (p === true || p === false) ? p : null
+    this.state.pauzaOd = zapis.pauzaOd || null
+    this.state.pauzaPodsumowania = !!zapis.pauzaPodsumowania
     // Czas treningu po restarcie. Gdy wstrzymanie jeszcze nie doszło do
     // telefonu, jego sekundy są nieaktualne. Przy sesji odtwarzanej z własnej
     // pamięci telefon nie odezwał się wcale, więc nasze są jedyne.
@@ -906,6 +915,8 @@ Page({
     s.wasComplete = false
     s.firstState = true
     s.pausedLocal = null
+    s.pauzaOd = null
+    s.pauzaPodsumowania = false
     s.pauseAsk = false
     s.logAt = 0
     s.fix = null
@@ -999,6 +1010,11 @@ Page({
           this.zapytajOWznowienie(false)
           return true
         }
+        // Pytanie o skasowanie serii tak samo - gest nigdy niczego nie kasuje.
+        if (this.state.fixConfirm && this.state.view === VIEW_FIX) {
+          this.wycofajUsuwanie()
+          return true
+        }
         const view = this.state.view
         const col = COLUMN.indexOf(view)
 
@@ -1065,26 +1081,17 @@ Page({
           this.showView(VIEW_SETS)
           return true
         }
-        // Z podsumowania w górę na listę pominiętych - ale tylko wtedy,
-        // gdy jest co pokazywać, żeby gest nie prowadził w pustkę.
-        if (event === GESTURE_UP && view === VIEW_DONE && this.gaps().sets > 0) {
-          this.showView(VIEW_GAPS)
-          return true
-        }
-        // Tonaż leży pod podsumowaniem, braki nad nim.
-        if (event === GESTURE_DOWN && view === VIEW_DONE && this.tonAny()) {
+        // Z podsumowania w pionie na listę ćwiczeń - w obie strony, patrz
+        // [VIEW_TONS]. Z listy każdym gestem poza lewym z powrotem.
+        if ((event === GESTURE_UP || event === GESTURE_DOWN) && view === VIEW_DONE) {
           this.showView(VIEW_TONS)
           return true
         }
-        if (event === GESTURE_UP && view === VIEW_TONS) {
+        if (event !== GESTURE_LEFT && view === VIEW_TONS) {
           this.showView(VIEW_DONE)
           return true
         }
-        if (event === GESTURE_DOWN && view === VIEW_GAPS) {
-          this.showView(VIEW_DONE)
-          return true
-        }
-        if (event === GESTURE_RIGHT && (view === VIEW_EDIT || view === VIEW_DONE || view === VIEW_GAPS)) {
+        if (event === GESTURE_RIGHT && (view === VIEW_EDIT || view === VIEW_DONE)) {
           this.showView(VIEW_SETS)
           return true
         }
@@ -1137,7 +1144,9 @@ Page({
     // znaczyłoby, że bez niego trening ginie po pierwszym zgaśnięciu.
     const wrocil = this.restoreLocal()
     if (wrocil) {
-      this.state.view = VIEW_SETS
+      // Wstrzymany przez podsumowanie - wracamy na nie. Ekran serii pod
+      // wstrzymaniem pytałby o wznowienie przy pierwszym naciśnięciu.
+      this.state.view = this.state.pauzaPodsumowania ? VIEW_DONE : VIEW_SETS
       this.state.message = null
       this.applyVisibility()
       this.paint()
@@ -1169,7 +1178,7 @@ Page({
     if (this.lukTimer) clearTimeout(this.lukTimer)
     // Reszta zegarow tez: zapisy zrobione wyzej wprost, a wysylka i dotkniecie
     // pola odpalone po zniszczeniu strony siegalyby do skasowanych widgetow.
-    ;['drainTimer', 'kolejkaTimer', 'pamiecTimer', 'fixTimer', 'klikTimer', 'budowaTimer'].forEach((k) => {
+    ;['drainTimer', 'kolejkaTimer', 'pamiecTimer', 'klikTimer', 'budowaTimer'].forEach((k) => {
       if (this[k]) clearTimeout(this[k])
       this[k] = null
     })
@@ -1233,7 +1242,8 @@ Page({
     if (!b) { this.state.burnAt = now; return }
     const poprzednio = this.state.burnAt
     this.state.burnAt = now
-    if (!poprzednio) return
+    // Wstrzymany trening nie spala - tak samo jak nie liczy czasu.
+    if (!poprzednio || this.paused()) return
 
     // Dłuższe dziury to czas, w którym nikt nie patrzył - doliczanie ich
     // w całości zmyślałoby kalorie z martwego okresu.
@@ -1428,7 +1438,7 @@ Page({
    */
   paintClock() {
     const resting = this.state.phase === PHASE_REST
-    const since = (Date.now() - this.state.phaseSince) / 1000
+    const since = this.fazaSek()
     const ex = this.current()
 
     const paused = this.paused()
@@ -1656,11 +1666,15 @@ Page({
         : [w.count, w.prev, w.next]
       case VIEW_EDIT: return [w.wMinus, w.wPlus, w.rMinus, w.rPlus]
       case VIEW_DONE: return [w.doneBtn, w.doneBack]
-      case VIEW_GAPS: return w.gapsRows.slice(0, this.gapsRows().length)
+      case VIEW_TONS: return w.tonHits.filter((x, i) => {
+        const r = this.tonShown()[i]
+        return r && !r.more
+      }).concat([w.tonBack])
       case VIEW_LOG:
         return w.logRows.slice(0, this.logRows().length - this.logFrom())
-      case VIEW_FIX: return [w.fixWMinus, w.fixWPlus, w.fixRMinus, w.fixRPlus]
-        .concat(w.fixRirRow).concat([w.fixSave, w.fixDelete])
+      case VIEW_FIX: return this.state.fixConfirm ? [w.delNo, w.delYes]
+        : [w.fixWMinus, w.fixWPlus, w.fixRMinus, w.fixRPlus]
+          .concat(w.fixRirRow).concat([w.fixSave, w.fixDelete])
       case VIEW_CONTROL: return [w.ctrlPause, w.ctrlEnd]
       case VIEW_START: return w.units.slice(0, (this.state.units || []).length)
       default: return []
@@ -1948,35 +1962,31 @@ Page({
 
   budujPodsumowanie(w) {
     // ---- Widok: podsumowanie ----
+    // Na górze nazwa jednostki, pod nią duży czas - to liczba, na którą
+    // patrzy się po treningu. Niżej serie i kalorie obok siebie i jedna
+    // linijka o brakach. Tonażu tu nie ma: cztery kafelki to było za dużo
+    // liczb naraz, a tonaż każdego ćwiczenia stoi na liście pod spodem.
+    w.doneTitle = this.text(110, 46, 260, 28, 19, ACCENT, hmUI.text_style.ELLIPSIS)
+    w.doneTime = this.text(80, 72, 320, 80, 72, FG, hmUI.text_style.NONE)
+    w.doneSets = this.text(96, 158, 140, 46, 36, FG, hmUI.text_style.NONE)
+    w.doneSetsL = this.text(96, 204, 140, 22, 15, DIM, hmUI.text_style.NONE)
+    w.doneSplit = this.rect(239, 166, 2, 54, 1, GREY)
+    w.doneKcal = this.text(244, 158, 140, 46, 36, HEART, hmUI.text_style.NONE)
+    w.doneKcalL = this.text(244, 204, 140, 22, 15, DIM, hmUI.text_style.NONE)
     // Jedna linijka, bez zawijania. Lista nazw mieszkała tu wcześniej
     // i przy pięciu pominięciach rozpychała się na trzy wiersze, wchodząc
-    // w tonaż i w przycisk. Nazwy są teraz na osobnym ekranie.
-    //
-    // Cztery kafelki: czas, serie, tonaż, kalorie - każda liczba w swoim
-    // polu. Ciągłe linijki "18 serii, 142 powt." trzeba było czytać od
-    // lewej; w kafelku wzrok trafia od razu w liczbę, a podpis jest pod nią.
-    w.doneTitle = this.text(140, 30, 200, 32, 22, FG, hmUI.text_style.NONE)
-    w.doneSkip = this.text(100, 62, 280, 26, 17, AMBER, hmUI.text_style.NONE)
-    w.doneTiles = []
-    const kafel = (x, y, kolor) => {
-      const bg = this.rect(x, y, 152, 72, 16, DONE_TILE)
-      w.doneTiles.push(bg)
-      return [
-        this.text(x, y + 6, 152, 40, 30, kolor, hmUI.text_style.NONE),
-        this.text(x, y + 44, 152, 22, 15, DIM, hmUI.text_style.NONE)
-      ]
-    }
-    ;[w.doneTime, w.doneTimeL] = kafel(84, 92, ACCENT)
-    ;[w.doneSets, w.doneSetsL] = kafel(244, 92, FG)
-    ;[w.doneTon, w.doneTonL] = kafel(84, 172, FG)
-    ;[w.doneKcal, w.doneKcalL] = kafel(244, 172, HEART)
-    w.doneBtn = this.button(110, 254, 260, 66, 27, 'ZAKOŃCZ', GREEN, () => this.finishWorkout())
+    // w przycisk. Nazwy są teraz na liście ćwiczeń.
+    w.doneSkip = this.text(80, 238, 320, 26, 17, AMBER, hmUI.text_style.NONE)
+    w.doneBtn = this.button(90, 274, 300, 72, 30, 'ZAKOŃCZ', GREEN, () => this.finishWorkout())
     // Powrót bez gestu: w prawo działało od zawsze, ale nikt o nim nie
     // wiedział, a po ostatniej serii często chce się jeszcze coś dorobić.
-    w.doneBack = this.button(140, 328, 200, 54, 19, 'Wróć do ćwiczeń', SIDE_COLOR,
+    w.doneBack = this.button(105, 354, 270, 64, 24, 'Wróć do ćwiczeń', SIDE_COLOR,
       () => this.showView(VIEW_SETS))
-    w.doneNext = this.text(110, 386, 260, 24, 16, ACCENT, hmUI.text_style.NONE)
-    w.doneHint = this.text(105, 410, 270, 22, 15, DIM, hmUI.text_style.NONE)
+    // Pod przyciskami tylko odmowy telefonu - stan wysyłki stał tu na końcu
+    // prawie każdego treningu ("Wysyłam") i nic nie mówił.
+    w.doneHint = this.text(120, 422, 240, 24, 15, AMBER, hmUI.text_style.NONE)
+    // Kreska na dole mówi bez słów, że pod spodem coś jest - lista ćwiczeń.
+    w.doneHandle = this.rect(220, 452, 40, 5, 3, GREY)
   },
 
   budujDziennik(w) {
@@ -2059,40 +2069,42 @@ Page({
       w.fixRirRow.push(btn)
     }
 
-    // Kasowanie na dwa naciśnięcia. Jedno przypadkowe dotknięcie nie może
-    // zabrać serii, a wyjście z ekranu i tak jest pod gestem.
+    // Kasowanie z pytaniem. Jedno przypadkowe dotknięcie nie może zabrać
+    // serii, a wyjście z ekranu i tak jest pod gestem.
     w.fixDelete = this.button(104, 374, 132, 58, 19, 'USUŃ', 0x3a1f1f, () => this.fixDelete())
     this.setBtn(w.fixDelete, { color: RED })
     w.fixSave = this.button(244, 374, 132, 58, 19, 'ZAPISZ', GREEN, () => this.saveFix())
-  },
 
-  budujBraki(w) {
-    // ---- Widok: co pominięte ----
-    w.gapsTitle = this.text(70, 30, 340, 36, 24, FG, hmUI.text_style.NONE)
-    w.gapsSub = this.text(70, 66, 340, 28, 18, DIM, hmUI.text_style.NONE)
-    // Wiersze są przyciskami: z listy braków skaczesz wprost na ćwiczenie,
-    // zamiast wracać i szukać go strzałkami.
-    w.gapsRows = []
-    for (let i = 0; i < GAP_ROWS; i++) {
-      const row = this.button(70, 100 + i * 68, 340, 62, 22, '', 0x1c2127, () => this.openGap(i))
-      w.gapsRows.push(row)
-    }
-    w.gapsHint = this.text(90, 390, 300, 30, 17, DIM, hmUI.text_style.NONE)
+    // Pytanie o skasowanie zasłania całą poprawkę, jak pytanie o wznowienie.
+    // X i OK stały najpierw w rzędzie USUŃ - małe i znikające po czterech
+    // sekundach, więc przy dłuższym namyśle pytanie uciekało spod palca.
+    // Teraz czeka, aż się odpowie. X stoi po lewej, tam gdzie było USUŃ.
+    w.delTitle = this.text(90, 100, 300, 40, 30, RED, hmUI.text_style.NONE)
+    w.delSub = this.text(90, 146, 300, 34, 24, FG, hmUI.text_style.NONE)
+    w.delNo = this.button(80, 220, 152, 120, 48, 'X', SIDE_COLOR, () => this.wycofajUsuwanie(), 36)
+    w.delYes = this.button(248, 220, 152, 120, 36, 'OK', 0x8a1f1f, () => this.usunSerie(), 36)
   },
 
   budujTonaz(w) {
     // ---- Widok: ćwiczenia po treningu ----
     //
     // Każde ćwiczenie planu: nazwa, tonaż po prawej i kropka na każdą
-    // serię - zrobione turkusowe, brakujące szare. Sama lista tonażu
+    // serię - zrobione turkusowe, brakujące czerwone. Sama lista tonażu
     // pomijała ćwiczenia bez serii, więc nie było widać, co zostało.
     w.tonTitle = this.text(120, 30, 240, 36, 24, FG, hmUI.text_style.NONE)
     w.tonSub = this.text(120, 64, 240, 26, 17, DIM, hmUI.text_style.NONE)
     w.tonRows = []
     w.tonVals = []
     w.tonDots = []
+    // Tło wiersza jest polem dla palca: dotknięcie prowadzi do ćwiczenia,
+    // jak dawniej z ekranu pominiętych. Napisy dostają ten sam odbiornik.
+    w.tonHits = []
     for (let i = 0; i < TON_ROWS; i++) {
       const y = TON_TOP + i * TON_GAP
+      const pole = this.rect(70, y - 3, 340, TON_GAP, 12, 0x000000)
+      const otworz = () => this.otworzCwiczenie(i)
+      this.sledzPalec(pole, otworz)
+      w.tonHits.push(pole)
       w.tonRows.push(this.text(80, y, 190, 30, 19, FG, hmUI.text_style.ELLIPSIS, hmUI.align.LEFT))
       w.tonVals.push(this.text(270, y, 130, 30, 18, 0xc9ced2, hmUI.text_style.NONE, hmUI.align.RIGHT))
       const kropki = []
@@ -2102,8 +2114,10 @@ Page({
         kropki.push(d)
       }
       w.tonDots.push(kropki)
+      ;[w.tonRows[i], w.tonVals[i]].forEach((t) => this.sledzPalec(t, otworz))
     }
-    w.tonHint = this.text(120, 400, 240, 26, 15, DIM, hmUI.text_style.NONE)
+    // Powrót także przyciskiem - gest działa, ale przycisk widać.
+    w.tonBack = this.button(150, 398, 180, 54, 20, 'Wróć', SIDE_COLOR, () => this.showView(VIEW_DONE))
   },
 
   budujSterowanie(w) {
@@ -2171,7 +2185,9 @@ Page({
    * na serie to wlasnie bylo czuc jako lag.
    */
   showView(view) {
+    const bylo = this.state.view
     this.state.view = view
+    this.pauzaPodsumowania(bylo, view)
     this.applyVisibility()
     this.paint()
     if (view === VIEW_DONE || view === VIEW_CONTROL) this.send('STATE', {}, false)
@@ -2273,12 +2289,13 @@ Page({
     ;[w.editName, w.editCardW, w.wLabel, w.wMinus, w.wValue, w.wPlus,
       w.editCardR, w.rLabel, w.rMinus, w.rValue, w.rPlus, w.editHint]
       .forEach((x) => this.setVisible(x, edit))
-    ;[w.doneTitle, w.doneTime, w.doneTimeL, w.doneSets, w.doneSetsL, w.doneTon,
-      w.doneTonL, w.doneKcal, w.doneKcalL, w.doneSkip, w.doneBtn, w.doneBack,
-      w.doneHint, w.doneNext].concat(lista(w.doneTiles)).forEach((x) => this.setVisible(x, done))
-    const gaps = !hide && view === VIEW_GAPS
+    ;[w.doneTitle, w.doneTime, w.doneSets, w.doneSetsL, w.doneSplit, w.doneKcal, w.doneKcalL,
+      w.doneSkip, w.doneBtn, w.doneBack, w.doneHint, w.doneHandle]
+      .forEach((x) => this.setVisible(x, done))
     const log = !hide && view === VIEW_LOG
     const fix = !hide && view === VIEW_FIX
+    // Pytanie o skasowanie serii zasłania poprawkę.
+    const pytanie = fix && !!this.state.fixConfirm
     ;[w.logTitle, w.logSub, w.logHint].concat(lista(w.logHead)).forEach((x) => this.setVisible(x, log))
     // Wiersze dziennika, tonazu i brakow licza sie tylko dla ekranu, ktory
     // stoi. Liczone dotad przy kazdym nacisnieciu, dla wszystkich trzech naraz,
@@ -2293,20 +2310,19 @@ Page({
     })
     ;[w.fixName, w.fixTitleBg, w.fixDivider, w.fixTitle, w.fixWLabel, w.fixWMinus, w.fixWValue, w.fixWPlus,
       w.fixRLabel, w.fixRMinus, w.fixRValue, w.fixRPlus,
-      w.fixRirLabel, w.fixSave, w.fixDelete].forEach((x) => this.setVisible(x, fix))
-    lista(w.fixRirRow).forEach((x) => this.setVisible(x, fix))
-    ;[w.gapsTitle, w.gapsSub, w.gapsHint].forEach((x) => this.setVisible(x, gaps))
-    ;[w.tonTitle, w.tonSub, w.tonHint].forEach((x) => this.setVisible(x, tons))
+      w.fixRirLabel, w.fixSave, w.fixDelete].forEach((x) => this.setVisible(x, fix && !pytanie))
+    lista(w.fixRirRow).forEach((x) => this.setVisible(x, fix && !pytanie))
+    ;[w.delTitle, w.delSub, w.delNo, w.delYes].forEach((x) => this.setVisible(x, pytanie))
+    ;[w.tonTitle, w.tonSub, w.tonBack].forEach((x) => this.setVisible(x, tons))
     const wTon = tons ? this.tonShown() : []
     lista(w.tonRows).forEach((row, i) => {
       const r = tons ? wTon[i] : null
       this.setVisible(row, !!r)
+      this.setVisible(w.tonHits[i], !!r && !r.more)
       this.setVisible(w.tonVals[i], !!r && !r.more)
       const ile = r && !r.more ? this.tonDotCount(r) : 0
       w.tonDots[i].forEach((d, j) => this.setVisible(d, j < ile))
     })
-    const rows = gaps ? this.gapsRows() : []
-    lista(w.gapsRows).forEach((row, i) => this.setVisible(row, gaps && i < rows.length))
     ;[w.ctrlTime, w.ctrlState, w.ctrlPause, w.ctrlEnd, w.ctrlHint]
       .forEach((x) => this.setVisible(x, ctrl))
     this.setVisible(w.startTitle, start)
@@ -2669,7 +2685,7 @@ Page({
       // Skok co pięć sekund dawał cięcia po 15 stopni, a co sekundę -
       // po 3, wciąż widoczne jako ucinanie. Stopień to kilka pikseli na
       // krawędzi tarczy i oko bierze to już za ruch ciągły.
-      const since = (Date.now() - this.state.phaseSince) / 1000
+      const since = this.fazaSek()
       const total = ex && ex.restSec > 0 ? ex.restSec : 0
       // Bez zaplanowanej przerwy łuk stoi pełny - nie ma czego odliczać.
       const zostalo = total > 0 ? Math.max(0, Math.min(1, 1 - since / total)) : 1
@@ -2679,7 +2695,8 @@ Page({
       // Ubywa od góry zgodnie ze wskazówkami zegara: koniec stoi na
       // dwunastej, a początek goni go jak wskazówka.
       this.luk(w.ring[1], -90 + 360 * (1 - zostalo), 270, AMBER)
-      if (zostalo > 0) this.planujLuk(total)
+      // Wstrzymana przerwa stoi - zegar łuku nie ma czego przesuwać.
+      if (zostalo > 0 && !this.state.pauzaOd) this.planujLuk(total)
       return
     }
     if (!ex) return
@@ -2918,10 +2935,9 @@ Page({
       case VIEW_START: this.paintStart(); break
       case VIEW_STATS: this.paintStats(); break
       case VIEW_HEART: this.paintHeart(); break
-      case VIEW_GAPS: this.paintGaps(); break
-      case VIEW_TONS: this.paintTons(); break
       case VIEW_LOG: this.paintLog(); break
       case VIEW_FIX: this.paintFix(); break
+      case VIEW_TONS: this.paintTons(); break
     }
   },
 
@@ -3370,68 +3386,33 @@ Page({
   paintDone() {
     const w = this.w
     if (!w.doneTitle) return
-    const data = this.state.data || {}
-    const totals = data.totals || {}
-    this.setText(w.doneTitle, 'Podsumowanie')
-    const sumy = this.sumy()
-    const serii = sumy.sets || 0
+    const jednostka = this.jednostkaTreningu()
+    this.setText(w.doneTitle, jednostka && jednostka.name ? jednostka.name : 'Podsumowanie')
     this.setText(w.doneTime, this.clock(this.sessionSeconds()))
-    this.setText(w.doneTimeL, 'czas')
+    const serii = this.sumy().sets || 0
+    const plan = ((this.state.data && this.state.data.exercises) || [])
+      .reduce((n, ex) => n + (ex.sets || 0), 0)
     this.setText(w.doneSets, String(serii))
-    this.setText(w.doneSetsL, this.serie(serii) + ' · ' + (sumy.reps || 0) + ' powt.')
-    this.setText(w.doneTon, String(Math.round(sumy.tonnage || 0)))
-    this.setText(w.doneTonL, 'kg tonażu')
+    this.setText(w.doneSetsL, plan ? 'z ' + plan + ' serii' : this.serie(serii))
     this.setText(w.doneKcal, this.kcalText())
     this.setText(w.doneKcalL, 'kcal')
     this.setText(w.doneSkip, this.gapsText())
-    const g = this.gaps()
-    this.kolor(w.doneSkip, g.sets ? AMBER : PENDING)
-    // Jedna linijka na oba gesty - przycisk powrotu zajął miejsce,
-    // w którym stały dwie osobne podpowiedzi.
-    const gesty = []
-    if (g.sets) gesty.push('w górę: pominięte')
-    if (this.tonAny()) gesty.push('w dół: ćwiczenia')
-    this.setText(w.doneHint, gesty.join(' · '))
-    // Po treningu to jedyny moment, w ktorym widac, czy cokolwiek zostalo
-    // do wyslania. Wczesniej nie bylo tego nigdzie i trening lezal
-    // w kolejce bez sladu na ekranie.
-    const czeka = this.czeka()
-    const odrzucone = this.odrzuconeText()
-    this.setText(
-      w.doneNext,
-      czeka
-        ? this.syncText()
-        : (odrzucone || (this.state.nextUnit ? 'następny: ' + this.state.nextUnit : ''))
-    )
-    this.kolor(w.doneNext, czeka || odrzucone ? AMBER : DIM)
-  },
-
-  /** Nazwy na ekran braków, z ogonem "i jeszcze N", gdy się nie mieszczą. */
-  gapsRows() {
-    const names = this.gaps().names
-    if (names.length <= GAP_ROWS) return names
-    const widoczne = names.slice(0, GAP_ROWS - 1)
-    widoczne.push('i jeszcze ' + (names.length - (GAP_ROWS - 1)))
-    return widoczne
+    this.kolor(w.doneSkip, this.gaps().sets ? AMBER : PENDING)
+    this.setText(w.doneHint, this.odrzuconeText() || '')
   },
 
   /**
-   * Skok z listy braków wprost na to ćwiczenie.
-   *
-   * Ostatnia pozycja bywa podsumowaniem "i jeszcze N" i nie wskazuje
-   * niczego konkretnego - wtedy nie ma dokąd skakać.
+   * Skok z listy ćwiczeń wprost na to ćwiczenie - zrobione, żeby dołożyć
+   * serię, pominięte, żeby je zrobić. Ogon "i jeszcze N" nie prowadzi nigdzie.
    */
-  openGap(i) {
-    const names = this.gaps().names
-    const rows = this.gapsRows()
-    if (i >= rows.length) return
-    const szukana = rows[i]
-    if (names.indexOf(szukana) < 0) return
+  otworzCwiczenie(i) {
+    const r = this.tonShown()[i]
+    if (!r || r.more) return
     const list = (this.state.data && this.state.data.exercises) || []
-    const idx = list.findIndex((ex) => ex.name === szukana)
-    if (idx < 0) return
-    this.state.index = idx
-    this.ustawPropozycje(list[idx])
+    const ex = list[r.idx]
+    if (!ex) return
+    this.state.index = r.idx
+    this.ustawPropozycje(ex)
     this.state.editedFor = null
     this.state.phase = PHASE_SET
     this.state.phaseSince = Date.now()
@@ -3575,10 +3556,10 @@ Page({
         color: i === wybrany ? napisy[i] : FG
       })
     })
-    this.setBtn(w.fixDelete, {
-      text: this.state.fixConfirm ? 'NA PEWNO?' : 'USUŃ',
-      normal_color: this.state.fixConfirm ? 0x8a1f1f : 0x3a1f1f
-    })
+    // Pytanie mówi, którą serię zabiera - liczby, nie sam numer.
+    this.setText(w.delTitle, 'Usunąć serię ' + fix.nr + '?')
+    this.setText(w.delSub, (ex.hasWeight ? this.num(fix.weight) + ' ' + (ex.unit || 'kg') + ' x ' : '') +
+      fix.reps + ' powt.')
   },
 
   /** Zapas w poprawce: jedno naciśnięcie, ta sama skala co po serii. */
@@ -3593,30 +3574,34 @@ Page({
   },
 
   /**
-   * Skasowanie serii - na dwa naciśnięcia.
+   * Skasowanie serii - USUŃ otwiera pytanie, OK kasuje, X wycofuje.
    *
-   * Pierwsze zmienia podpis na pytanie, drugie kasuje. Po chwili pytanie
-   * samo się wycofuje, żeby przycisk nie został uzbrojony na później.
+   * Dotąd drugie naciśnięcie tego samego przycisku ("NA PEWNO?") kasowało,
+   * a dwa stuknięcia w jedno miejsce to dokładnie ta pomyłka, przed którą
+   * pytanie miało chronić. Pytanie nie znika samo - uciekało, zanim się
+   * zdecydowało. Wycofuje je X, każdy gest i przycisk z boku.
    */
   fixDelete() {
+    if (!this.state.fix || this.state.fixConfirm) return
+    this.state.fixConfirm = true
+    this.buzz()
+    this.applyVisibility()
+    this.paintFix()
+  },
+
+  /** X na pytaniu o skasowanie, gest albo przycisk z boku. */
+  wycofajUsuwanie() {
+    if (!this.state.fixConfirm) return
+    this.state.fixConfirm = false
+    if (this.state.view !== VIEW_FIX) return
+    this.applyVisibility()
+    this.paintFix()
+  },
+
+  /** OK na pytaniu o skasowanie. */
+  usunSerie() {
     const fix = this.state.fix
-    if (!fix) return
-    if (!this.state.fixConfirm) {
-      this.state.fixConfirm = true
-      this.buzz()
-      this.paintFix()
-      if (this.fixTimer) clearTimeout(this.fixTimer)
-      this.fixTimer = setTimeout(() => {
-        this.fixTimer = null
-        this.state.fixConfirm = false
-        if (this.state.view === VIEW_FIX) this.paintFix()
-      }, FIX_CONFIRM_MS)
-      return
-    }
-    if (this.fixTimer) {
-      clearTimeout(this.fixTimer)
-      this.fixTimer = null
-    }
+    if (!fix || !this.state.fixConfirm) return
     this.state.fixConfirm = false
     this.buzz()
     // Seria, ktora jeszcze nie wyszla z zegarka, znika razem z poleceniem -
@@ -3721,6 +3706,7 @@ Page({
       const ton = wpisy.reduce((suma, e) => suma + e.weight * e.reps, 0)
       out.push({
         name: ex.name,
+        idx: out.length,
         sets: wpisy.length,
         planned: ex.sets || 0,
         ton: Math.round(ton),
@@ -3777,7 +3763,9 @@ Page({
       // położenia - sam kolor nie dochodzi (patrz wiersze dziennika).
       w.tonDots[i].forEach((d, j) => {
         if (j >= this.tonDotCount(r)) return
-        const kolor = j < r.sets ? PENDING : GREY
+        // Brakująca seria na czerwono - szara ginęła na czarnym tle i wyglądała
+        // jak ozdoba, a nie jak coś, czego nie zrobiłeś.
+        const kolor = j < r.sets ? PENDING : RED
         if (d.barwa === kolor) return
         d.barwa = kolor
         d.setProperty(hmUI.prop.MORE, {
@@ -3786,20 +3774,6 @@ Page({
         })
       })
     })
-    this.setText(w.tonHint, 'w górę: wróć do podsumowania')
-  },
-
-  paintGaps() {
-    const w = this.w
-    if (!w.gapsRows) return
-    const g = this.gaps()
-    this.setText(w.gapsTitle, 'Co pominięte')
-    this.setText(w.gapsSub, g.sets + ' ' + this.serie(g.sets) + ' mniej')
-    const rows = this.gapsRows()
-    w.gapsRows.forEach((row, i) => {
-      if (i < rows.length) this.setBtn(row, { text: rows[i], color: AMBER })
-    })
-    this.setText(w.gapsHint, 'w dół: wróć do podsumowania')
   },
 
   /** Jedna linijka o tym, czego w planie zabrakło. */
@@ -3889,17 +3863,19 @@ Page({
     const view = this.state.view
     if (view === VIEW_START) return
     if (view === VIEW_FIX) {
-      this.saveFix()
+      // Na pytaniu o skasowanie klawisz znaczy "nie" - kasuje tylko OK.
+      if (this.state.fixConfirm) this.wycofajUsuwanie()
+      else this.saveFix()
       return
     }
     if (view === VIEW_LOG) {
       this.showView(VIEW_SETS)
       return
     }
-    // Braki nad podsumowaniem i tonaz pod nim to jego czesci - klawisz wraca
-    // do niego. Tonazu tu brakowalo i klawisz spadal na [press]: z listy
-    // cwiczen po treningu przerzucal na serie i zapisywal albo zaczynal serie.
-    if (view === VIEW_GAPS || view === VIEW_TONS) {
+    // Lista cwiczen to czesc podsumowania - klawisz wraca do niego. Bez
+    // tego spadal na [press]: z listy po treningu przerzucal na serie
+    // i zapisywal albo zaczynal serie.
+    if (view === VIEW_TONS) {
       this.showView(VIEW_DONE)
       return
     }
@@ -4181,7 +4157,9 @@ Page({
     const jednostka = this.jednostkaTreningu()
     // Numer jednostki jedzie z zakonczeniem tylko dla zegarka - po nim
     // wie, ze ta jednostka jest juz zrobiona, zanim telefon to potwierdzi.
-    const koniec = { endedAt: teraz }
+    // Wstrzymany - koniec o godzinie wstrzymania. Czas stania na
+    // podsumowaniu nie jest treningiem, a historia liczy od startu do końca.
+    const koniec = { endedAt: this.paused() && this.state.pauzaOd ? this.state.pauzaOd : teraz }
     if (jednostka) koniec.planId = jednostka.id
     this.queue('FINISH', koniec)
     // Data jak na telefonie: poczatek treningu. Zostaje w zapisie jednostek,
@@ -4253,6 +4231,55 @@ Page({
     this.paint()
   },
 
+  /**
+   * Podsumowanie działa jak Wstrzymaj: czas treningu, przerwy i kalorie
+   * stoją, dopóki się na nim jest. Czas leciał dotąd dalej - kto zostawił
+   * zegarek na podsumowaniu i poszedł się przebrać, miał w historii trening
+   * dłuższy o szatnię, a po powrocie do ćwiczeń przerwę na kilka minut.
+   *
+   * Lista ćwiczeń to część podsumowania. Wznawia tylko powrót z niego,
+   * i tylko wtedy, gdy wstrzymało samo podsumowanie - trening wstrzymany
+   * wcześniej ręcznie zostaje wstrzymany.
+   */
+  pauzaPodsumowania(bylo, jest) {
+    const czesc = (v) => v === VIEW_DONE || v === VIEW_TONS
+    if (czesc(jest) && !czesc(bylo)) {
+      if (this.paused() || !this.state.sessionId) return
+      this.togglePause()
+      this.state.pauzaPodsumowania = true
+      this.remember()
+      return
+    }
+    if (czesc(jest) || !czesc(bylo) || !this.state.pauzaPodsumowania) return
+    this.state.pauzaPodsumowania = false
+    if (this.paused()) this.togglePause()
+    this.remember()
+  },
+
+  /**
+   * Sekundy od początku bieżącej serii albo przerwy, bez czasu wstrzymania.
+   *
+   * Wstrzymanie zatrzymywało dotąd tylko czas treningu - przerwa liczyła
+   * dalej i po wznowieniu stała na "+5:00".
+   */
+  fazaSek() {
+    this.odmrozFaze()
+    const koniec = this.state.pauzaOd || Date.now()
+    return Math.max(0, koniec - this.state.phaseSince) / 1000
+  },
+
+  /**
+   * Wznowienie: seria albo przerwa idą dalej od tego, na czym stanęły.
+   * Wołane także leniwie - wznowienie przychodzi czasem z telefonu.
+   */
+  odmrozFaze() {
+    const od = this.state.pauzaOd
+    if (!od || this.paused()) return
+    const stalo = Math.max(0, od - this.state.phaseSince)
+    this.state.phaseSince = Date.now() - stalo
+    this.state.pauzaOd = null
+  },
+
   togglePause() {
     const chce = !this.paused()
     // Licznik zamrażamy albo odmrażamy tu, na zegarku. Telefon przyśle
@@ -4260,6 +4287,8 @@ Page({
     this.state.sessionSec = this.sessionSeconds()
     this.state.sessionAt = Date.now()
     this.state.pausedLocal = chce
+    if (chce) this.state.pauzaOd = Date.now()
+    else this.odmrozFaze()
     this.paintControl()
     this.paintControlClock()
     this.remember()
@@ -5023,6 +5052,9 @@ Page({
         this.remember()
       } else if (this.state.firstState && this.restore(sid, false)) {
         follow = false
+        // Wstrzymany przez podsumowanie - wraca na nie, takze gdy trening
+        // odtworzyl sie dopiero z odpowiedzi telefonu.
+        if (this.state.pauzaPodsumowania) this.state.view = VIEW_DONE
       } else {
         // Trening, ktorego zegarek nie zna - zaczety na telefonie. Nic
         // z poprzedniego do niego nie nalezy, takze godzina startu, po ktorej

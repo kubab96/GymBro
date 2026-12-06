@@ -450,6 +450,9 @@ function makePhone() {
           const lid = req.params.localId
           if (lid && phone.localIds[lid]) return phone.state()
           if (lid) phone.localIds[lid] = true
+          // Nowa sesja na telefonie zaczyna sie niewstrzymana - podsumowanie
+          // poprzedniego treningu zostawialo tu wstrzymanie na nastepny.
+          phone.paused = false
           phone.active = true
           phone.planId = req.params.planId || null
           phone.lokalny = lid || ''
@@ -810,21 +813,22 @@ const GRUPY = {
   0: ['hr', 'hrIcon', 'name', 'phase', 'prev', 'next'],
   1: ['editName', 'editCardW', 'wLabel', 'wMinus', 'wValue', 'wPlus',
     'editCardR', 'rLabel', 'rMinus', 'rValue', 'rPlus', 'editHint'],
-  2: ['doneTitle', 'doneTime', 'doneTimeL', 'doneSets', 'doneSetsL', 'doneTon',
-    'doneTonL', 'doneKcal', 'doneKcalL', 'doneSkip', 'doneBtn', 'doneBack',
-    'doneHint', 'doneNext'],
+  2: ['doneTitle', 'doneTime', 'doneSets', 'doneSetsL', 'doneSplit', 'doneKcal', 'doneKcalL',
+    'doneSkip', 'doneBtn', 'doneBack', 'doneHint', 'doneHandle'],
   3: ['ctrlTime', 'ctrlState', 'ctrlPause', 'ctrlEnd', 'ctrlHint'],
   4: ['startTitle'],
   5: ['statTime', 'statTimeLabel', 'statSets', 'statSetsLabel', 'statKcal',
     'statKcalLabel', 'statVolume', 'statVolumeLabel', 'statLine'],
   6: ['heartLabel', 'heartValue', 'heartIcon', 'heartUnit', 'heartAxis',
     'heartAxisL', 'heartAxisR', 'heartRange'],
-  7: ['gapsTitle', 'gapsSub', 'gapsHint'],
   8: ['logTitle', 'logSub', 'logHint'],
-  9: ['fixName', 'fixTitleBg', 'fixDivider', 'fixTitle', 'fixWLabel', 'fixWValue', 'fixRLabel', 'fixRValue',
-    'fixWMinus', 'fixWPlus', 'fixRMinus', 'fixRPlus', 'fixRirLabel', 'fixSave', 'fixDelete'],
-  10: ['tonTitle', 'tonSub', 'tonHint']
+  10: ['tonTitle', 'tonSub', 'tonBack']
 }
+
+// Poprawka serii i pytanie o jej skasowanie - nigdy razem.
+const POPRAWKA = ['fixName', 'fixTitleBg', 'fixDivider', 'fixTitle', 'fixWLabel', 'fixWValue', 'fixRLabel',
+  'fixRValue', 'fixWMinus', 'fixWPlus', 'fixRMinus', 'fixRPlus', 'fixRirLabel', 'fixSave', 'fixDelete']
+const PYTANIE_USUN = ['delTitle', 'delSub', 'delNo', 'delYes']
 
 /** Czy na ekranie stoi dokładnie jeden widok i nic z niego nie zostało. */
 function ekranCzysty(page) {
@@ -858,6 +862,24 @@ function ekranCzysty(page) {
       bledy.push(klucz + (fazy[klucz] ? ' schowany' : ' widoczny') + ' na ' + nazwa(widok))
     }
   })
+  // Pytanie o skasowanie serii zaslania cala poprawke.
+  if (w.fixSave || (widok === 9 && !zaslona)) {
+    const poprawka = widok === 9 && !zaslona
+    const pytamyOKasowanie = poprawka && !!page.state.fixConfirm
+    const rzad = {}
+    POPRAWKA.forEach((k) => { rzad[k] = poprawka && !pytamyOKasowanie })
+    PYTANIE_USUN.forEach((k) => { rzad[k] = pytamyOKasowanie })
+    ;(w.fixRirRow || []).forEach((b, i) => {
+      if (b.visible !== (poprawka && !pytamyOKasowanie)) bledy.push('zapas poprawki ' + i + ' rozjechany na ' + nazwa(widok))
+    })
+    Object.keys(rzad).forEach((klucz) => {
+      const widget = w[klucz]
+      if (!widget) { bledy.push('brak widgetu ' + klucz); return }
+      if (widget.visible !== rzad[klucz]) {
+        bledy.push(klucz + (rzad[klucz] ? ' schowany' : ' widoczny') + ' na ' + nazwa(widok))
+      }
+    })
+  }
   ;(w.ring || []).forEach((arc, i) => {
     if (!serie && arc.visible) bledy.push('luk ' + i + ' widoczny na ' + nazwa(widok))
   })
@@ -872,14 +894,13 @@ function ekranCzysty(page) {
     })
   }
   tylkoNa(w.statIcons, 5, 'ikona czasu')
-  tylkoNa(w.doneTiles, 2, 'kafelek podsumowania')
   // Pytanie o wznowienie stoi tylko wtedy, gdy o nie zapytano.
   ;[w.pauseTitle, w.pauseSub, w.pauseGo, w.pauseBack].forEach((x, i) => {
     if (x && x.visible !== !!page.state.pauseAsk) bledy.push('pytanie o wznowienie ' + i + ' rozjechane')
   })
   // Wiersze cwiczen stoja tylko na swoim ekranie - ile, zalezy od planu.
   if (widok !== 10) {
-    ;(w.tonVals || []).concat(...(w.tonDots || [])).forEach((x, i) => {
+    ;(w.tonVals || []).concat(w.tonHits || []).concat(...(w.tonDots || [])).forEach((x, i) => {
       if (x.visible) bledy.push('wiersz cwiczen ' + i + ' widoczny na ' + nazwa(widok))
     })
   }
@@ -922,7 +943,7 @@ function komorki(page, row) {
 }
 
 const VIEW = {
-  SETS: 0, EDIT: 1, DONE: 2, CONTROL: 3, START: 4, STATS: 5, HEART: 6, GAPS: 7,
+  SETS: 0, EDIT: 1, DONE: 2, CONTROL: 3, START: 4, STATS: 5, HEART: 6,
   LOG: 8, FIX: 9, TONS: 10
 }
 const NAZWA = ['serie', 'edycja', 'podsumowanie', 'sterowanie', 'wybor', 'czas',
@@ -1376,63 +1397,89 @@ async function main() {
     page.w.doneSkip.attrs.text.length <= 34, page.w.doneSkip.attrs.text)
   ok('linijka o brakach sie nie zawija',
     page.w.doneSkip.attrs.text_style === 'NONE', page.w.doneSkip.attrs.text_style)
-  ok('podsumowanie zaprasza na ekran brakow',
-    /w górę: pominięte/.test(page.w.doneHint.attrs.text), page.w.doneHint.attrs.text)
+  // Pominiete stoja na liscie cwiczen - pod przyciskami nie ma juz
+  // podpowiedzi, tylko odmowy telefonu.
+  ok('pod przyciskami pusto, gdy telefon niczego nie odrzucil',
+    (page.w.doneHint.attrs.text || '') === '', page.w.doneHint.attrs.text)
 
-  section('Podsumowanie w kafelkach, z powrotem do cwiczen')
-  ok('cztery kafelki', page.w.doneTiles.length === 4 && page.w.doneTiles.every((t) => t.visible))
-  ok('kafelki niosa same liczby', /^[0-9]+$/.test(page.w.doneSets.attrs.text) &&
-    /^[0-9]+$/.test(page.w.doneTon.attrs.text),
-    page.w.doneSets.attrs.text + ' / ' + page.w.doneTon.attrs.text)
-  ok('podpis tonazu pod liczba', page.w.doneTonL.attrs.text === 'kg tonażu', page.w.doneTonL.attrs.text)
+  section('Podsumowanie: czas, serie i kalorie, bez tonazu')
+  ok('duzy czas', /^[0-9]+:[0-9]{2}$/.test(page.w.doneTime.attrs.text || '') &&
+    page.w.doneTime.attrs.text_size >= 60, page.w.doneTime.attrs.text)
+  ok('serie liczba, a pod nia plan', /^[0-9]+$/.test(page.w.doneSets.attrs.text) &&
+    /^z [0-9]+ serii$/.test(page.w.doneSetsL.attrs.text || ''),
+  page.w.doneSets.attrs.text + ' / ' + page.w.doneSetsL.attrs.text)
+  ok('kalorie obok serii', page.w.doneKcalL.attrs.text === 'kcal')
+  ok('tonazu na podsumowaniu nie ma', !page.w.doneTon && !page.w.doneTiles)
+  ok('naglowek niesie nazwe', (page.w.doneTitle.attrs.text || '').length > 0, page.w.doneTitle.attrs.text)
   ok('przycisk powrotu na podsumowaniu', page.w.doneBack.visible === true &&
     page.visibleButtons().indexOf(page.w.doneBack) >= 0)
+  // Pod przyciskami stala nazwa nastepnej jednostki i "w dół: ćwiczenia" -
+  // gest, ktory pod przyciskami prawie nie trafial i czytal sie jak powrot.
+  // Zostaly dwa duze przyciski, pod nimi najwyzej jedna linijka.
+  ok('bez nazwy nastepnej jednostki i bez gestu w dol',
+    !/następny|w dół/.test(page.w.doneHint.attrs.text || ''), page.w.doneHint.attrs.text)
+  ok('duze przyciski', page.w.doneBtn.props.h >= 70 && page.w.doneBack.props.h >= 60 &&
+    page.w.doneBack.props.w >= 260,
+  page.w.doneBtn.props.h + ' / ' + page.w.doneBack.props.w + 'x' + page.w.doneBack.props.h)
+  // Lista cwiczen w obie strony w pionie - w jedna trafialo sie raz na kilka.
+  jump(1000)
+  handlers.gesture(GESTURE_DOWN)
+  ok('w dol z podsumowania: lista cwiczen', page.state.view === VIEW.TONS, nazwa(page.state.view))
+  jump(1000)
+  handlers.gesture(GESTURE_DOWN)
+  ok('i tym samym gestem z powrotem', page.state.view === VIEW.DONE, nazwa(page.state.view))
+  jump(1000)
+  handlers.gesture(GESTURE_UP)
+  ok('w gore z podsumowania tez lista', page.state.view === VIEW.TONS, nazwa(page.state.view))
+  jump(1000)
+  handlers.gesture(GESTURE_UP)
+  ok('i z powrotem', page.state.view === VIEW.DONE, nazwa(page.state.view))
   page.w.doneBack.onClick()
   ok('powrot prowadzi na serie', page.state.view === VIEW.SETS, nazwa(page.state.view))
   ok('ekran serii po powrocie czysty', ekranCzysty(page).length === 0, ekranCzysty(page).join('; '))
   page.showView(VIEW.DONE)
 
-  section('Osobny ekran z pominietymi')
+  section('Z listy cwiczen wprost do pominietego')
+  // Ekran pominietych wszedl do listy cwiczen: pominiete stoja tam na
+  // bursztynowo, a dotkniecie wiersza prowadzi do cwiczenia.
+  jump(1000)
   handlers.gesture(GESTURE_UP)
-  ok('w gore z podsumowania wchodzi lista', page.state.view === VIEW.GAPS,
-    nazwa(page.state.view))
-  ok('ekran brakow czysty', ekranCzysty(page).length === 0, ekranCzysty(page).join('; '))
-  const widoczne = page.w.gapsRows.filter((r) => r.visible)
-  ok('lista wymienia nazwy', widoczne.length > 0, widoczne.length + ' wierszy')
-  ok('kazdy wiersz ma tekst', widoczne.every((r) => (r.attrs.text || '').length > 0))
-  ok('wiersze sa klikalne', widoczne.every((r) => typeof r.onClick === 'function'))
-
-  // Klikniecie w brak ma przeniesc wprost na to cwiczenie.
-  const szukana = widoczne[0].attrs.text
-  const oczekiwany = page.state.data.exercises.findIndex((e) => e.name === szukana)
-  widoczne[0].onClick()
-  await flush()
-  ok('klikniecie przenosi na cwiczenie', page.state.index === oczekiwany,
-    'index ' + page.state.index + ', oczekiwany ' + oczekiwany)
-  ok('po skoku jest na seriach', page.state.view === VIEW.SETS, nazwa(page.state.view))
-  page.state.view = VIEW.GAPS
-  page.applyVisibility()
-  page.paintGaps()
-  handlers.gesture(GESTURE_DOWN)
-  ok('w dol wraca na podsumowanie', page.state.view === VIEW.DONE, nazwa(page.state.view))
+  ok('w gore z podsumowania wchodzi lista', page.state.view === VIEW.TONS, nazwa(page.state.view))
+  ok('ekran listy czysty', ekranCzysty(page).length === 0, ekranCzysty(page).join('; '))
+  {
+    const wiersze = page.tonShown()
+    const pomin = wiersze.findIndex((r) => !r.more && r.sets === 0)
+    ok('pominiete jest na liscie', pomin >= 0, JSON.stringify(wiersze.map((r) => r.sets)))
+    ok('wiersz jest polem dla palca', page.visibleButtons().indexOf(page.w.tonHits[pomin]) >= 0)
+    page.w.tonHits[pomin].onClick()
+    await flush()
+    ok('dotkniecie przenosi na cwiczenie', page.state.index === wiersze[pomin].idx,
+      'index ' + page.state.index + ', oczekiwany ' + wiersze[pomin].idx)
+    ok('po skoku jest na seriach', page.state.view === VIEW.SETS, nazwa(page.state.view))
+    ok('i trening idzie', page.paused() === false)
+  }
+  page.showView(VIEW.DONE)
   ok('podsumowanie po powrocie czyste', ekranCzysty(page).length === 0,
     ekranCzysty(page).join('; '))
 
-  section('Lista brakow nie przelewa sie przez ekran')
+  section('Lista cwiczen nie przelewa sie przez ekran')
   phone.setDuzoCwiczen(true)
   await page.send('STATE', {}, false)
   await flush(); await flush()
-  page.state.index = 0
-  page.state.view = VIEW.GAPS
+  page.state.view = VIEW.TONS
   page.applyVisibility()
-  page.paintGaps()
-  const duzo = page.w.gapsRows.filter((r) => r.visible)
-  ok('nie wiecej wierszy niz miejsca', duzo.length <= page.w.gapsRows.length, duzo.length + ' wierszy')
-  ok('ostatni wiersz mowi ile jeszcze',
-    /i jeszcze/.test(duzo[duzo.length - 1].attrs.text), duzo[duzo.length - 1].attrs.text)
+  page.paintTons()
+  {
+    const duzo = page.w.tonRows.filter((r) => r.visible)
+    ok('nie wiecej wierszy niz miejsca', duzo.length <= page.w.tonRows.length, duzo.length + ' wierszy')
+    ok('ostatni wiersz mowi ile jeszcze',
+      /i jeszcze/.test(duzo[duzo.length - 1].attrs.text), duzo[duzo.length - 1].attrs.text)
+    ok('ogon nie prowadzi nigdzie', page.w.tonHits[duzo.length - 1].visible === false)
+  }
   phone.setDuzoCwiczen(false)
   await page.send('STATE', {}, false)
   await flush(); await flush()
+  page.showView(VIEW.SETS)
 
   section('Dluga nazwa cwiczenia')
   phone.setDlugaNazwa(true)
@@ -2693,35 +2740,58 @@ async function main() {
     JSON.stringify(wpis))
   ok('po zapisie wraca do dziennika', page.state.view === VIEW.LOG, nazwa(page.state.view))
 
-  section('Kasowanie serii na dwa nacisniecia')
-  // Jedno przypadkowe dotkniecie nie moze zabrac serii.
+  section('Kasowanie serii: okno z pytaniem, X wycofuje, OK kasuje')
+  // Jedno przypadkowe dotkniecie nie moze zabrac serii - ani dwa w to samo
+  // miejsce: tam, gdzie stalo USUŃ, w oknie stoi X.
   page.openFix(0)
   const doKasacji = page.state.fix.id
   const serieNaStarcie = page.logRows().length
   page.w.fixDelete.onClick()
   ok('pierwsze nacisniecie tylko pyta', page.state.fixConfirm === true)
-  ok('podpis sie zmienil', /pewno/i.test(page.w.fixDelete.props.text || ''),
-    page.w.fixDelete.props.text)
+  ok('pytanie mowi, ktora seria', /Usunąć serię 1\?/.test(page.w.delTitle.attrs.text || '') &&
+    /powt\./.test(page.w.delSub.attrs.text || ''),
+  page.w.delTitle.attrs.text + ' / ' + page.w.delSub.attrs.text)
+  ok('w oknie tylko X i OK', page.visibleButtons().length === 2 &&
+    page.visibleButtons()[0] === page.w.delNo && page.visibleButtons()[1] === page.w.delYes,
+  page.visibleButtons().map((x) => x.props.text).join(', '))
+  ok('przyciski w oknie wieksze niz w rzedzie', page.w.delNo.props.h >= 100 && page.w.delYes.props.w >= 140,
+    page.w.delYes.props.w + 'x' + page.w.delYes.props.h)
+  ok('X po lewej, tam gdzie USUŃ', page.w.delNo.props.x < page.w.delYes.props.x)
+  ok('okno zaslania poprawke', ekranCzysty(page).length === 0, ekranCzysty(page).join('; '))
   ok('nic jeszcze nie skasowane', page.state.view === VIEW.FIX, nazwa(page.state.view))
+  // Okno czeka na odpowiedz - nie znika samo.
+  ok('zadnego odliczania do zamkniecia', !handlers.zegary.some((z) => z.zywy && z.ms === 4000))
+  jump(60000)
+  ok('po minucie dalej pyta', page.state.fixConfirm === true && page.w.delYes.visible === true)
+  page.w.delNo.onClick()
+  ok('X wycofuje pytanie', page.state.fixConfirm === false && page.state.view === VIEW.FIX,
+    nazwa(page.state.view))
+  ok('seria zostala', page.logRows().length === serieNaStarcie, String(page.logRows().length))
+  ok('wraca poprawka z USUŃ i ZAPISZ', page.visibleButtons().indexOf(page.w.fixDelete) >= 0 &&
+    page.visibleButtons().indexOf(page.w.delNo) < 0)
+  ok('ekran poprawki czysty', ekranCzysty(page).length === 0, ekranCzysty(page).join('; '))
+
+  // Gest i przycisk z boku znacza "nie" - kasuje tylko OK.
+  page.w.fixDelete.onClick()
+  jump(1000)
+  handlers.gesture(GESTURE_LEFT)
+  ok('gest wycofuje pytanie, zostaje na poprawce', page.state.fixConfirm === false &&
+    page.state.view === VIEW.FIX, nazwa(page.state.view))
+  page.w.fixDelete.onClick()
+  jump(1000)
+  ok('klawisz zostaje w aplikacji', handlers.key(KEY_SHORTCUT, KEY_EVENT_CLICK) === true)
+  ok('klawisz z boku tez nie kasuje', page.state.fixConfirm === false &&
+    page.state.view === VIEW.FIX && page.logRows().length === serieNaStarcie, nazwa(page.state.view))
 
   page.w.fixDelete.onClick()
+  page.w.delYes.onClick()
   await osusz()
-  ok('drugie nacisniecie kasuje', page.state.view === VIEW.LOG, nazwa(page.state.view))
+  ok('OK kasuje', page.state.view === VIEW.LOG, nazwa(page.state.view))
   ok('serii ubylo', page.logRows().length === serieNaStarcie - 1,
     serieNaStarcie + ' -> ' + page.logRows().length)
   ok('telefon tez jej nie ma', !phone.wpisy[page.current().id] ||
     !phone.wpisy[page.current().id].some((w) => w.id === doKasacji),
     String(doKasacji))
-
-  // Uzbrojony przycisk sam sie wycofuje.
-  page.openFix(0)
-  page.w.fixDelete.onClick()
-  ok('znowu uzbrojony', page.state.fixConfirm === true)
-  handlers.zegary.filter((z) => z.zywy && z.ms === 4000)
-    .forEach((z) => { z.zywy = false; z.fn() })
-  ok('po chwili sam sie wycofuje', page.state.fixConfirm === false)
-  ok('i podpis wraca', page.w.fixDelete.props.text === 'USUŃ', page.w.fixDelete.props.text)
-  handlers.gesture(GESTURE_DOWN)
   page.state.view = VIEW.SETS
   page.applyVisibility()
 
@@ -2931,9 +3001,9 @@ async function main() {
   ok('suma wierszy zgadza sie z dziennikiem', Math.abs(zWierszy - tonRecznie) <= tonWiersze.length,
     zWierszy + ' vs ' + Math.round(tonRecznie))
 
-  // Wchodzi sie w dol z podsumowania, wychodzi w gore.
-  handlers.gesture(GESTURE_DOWN)
-  ok('w dol wchodzi tonaz', page.state.view === VIEW.TONS, nazwa(page.state.view))
+  jump(1000)
+  handlers.gesture(GESTURE_UP)
+  ok('gest otwiera liste cwiczen', page.state.view === VIEW.TONS, nazwa(page.state.view))
   ok('ekran tonazu czysty', ekranCzysty(page).length === 0, ekranCzysty(page).join('; '))
   ok('naglowek i suma na miejscu', page.w.tonTitle.attrs.text === 'Ćwiczenia' &&
     /razem \d+ kg/.test(page.w.tonSub.attrs.text || ''),
@@ -2942,7 +3012,7 @@ async function main() {
     /^[0-9]+ kg$|^[0-9]+ powt\.$|^-$/.test(page.w.tonVals[0].attrs.text || ''), page.w.tonVals[0].attrs.text)
   ok('nazwa bez liczby', !/ kg$/.test(page.w.tonRows[0].attrs.text || ''), page.w.tonRows[0].attrs.text)
   {
-    // Kropka na kazda serie z planu; zrobione turkusowe, reszta szara.
+    // Kropka na kazda serie z planu; zrobione turkusowe, brakujace czerwone.
     const wiersze = page.tonShown()
     const zle = []
     wiersze.forEach((r, i) => {
@@ -2952,19 +3022,29 @@ async function main() {
       if (widac.length !== ile) zle.push(r.name + ': ' + widac.length + ' kropek, ma byc ' + ile)
       const turkus = widac.filter((d) => d.attrs.color === 0x37d6c0).length
       if (turkus !== Math.min(ile, r.sets)) zle.push(r.name + ': ' + turkus + ' zrobionych, serii ' + r.sets)
+      const czerwone = widac.filter((d) => d.attrs.color === 0xff7a7a).length
+      if (czerwone !== ile - Math.min(ile, r.sets)) zle.push(r.name + ': ' + czerwone + ' czerwonych, brakuje ' + (ile - r.sets))
     })
+    ok('brakujaca seria jest na liscie', wiersze.some((r) => !r.more && r.sets < r.planned))
     ok('kropki zgadzaja sie z seriami', zle.length === 0, zle.join('; '))
     const pominiete = wiersze.findIndex((r) => !r.more && r.sets === 0)
     ok('pominiete cwiczenie na bursztynowo, z kreska', pominiete >= 0 &&
       page.w.tonVals[pominiete].attrs.text === '-' && page.w.tonRows[pominiete].attrs.color === 0xffb357,
       pominiete >= 0 ? page.w.tonVals[pominiete].attrs.text : 'brak pominietego w scenariuszu')
   }
+  ok('na liscie przycisk Wróć', page.w.tonBack.visible === true &&
+    page.visibleButtons()[page.visibleButtons().length - 1] === page.w.tonBack)
+  // Nazwa i liczba tez sa polem - dotyk w napis nie przepada.
+  ok('napisy wiersza tez prowadza do cwiczenia', typeof page.w.tonRows[0].onClick === 'function' &&
+    typeof page.w.tonVals[0].onClick === 'function')
+  page.w.tonBack.onClick()
+  ok('Wróć prowadzi na podsumowanie', page.state.view === VIEW.DONE, nazwa(page.state.view))
+  jump(1000)
   handlers.gesture(GESTURE_UP)
-  ok('w gore wraca do podsumowania', page.state.view === VIEW.DONE, nazwa(page.state.view))
-  ok('podsumowanie mowi, gdzie szukac cwiczen',
-    /w dół: ćwiczenia/.test(page.w.doneHint.attrs.text || ''), page.w.doneHint.attrs.text)
-  page.state.view = VIEW.SETS
-  page.applyVisibility()
+  jump(1000)
+  handlers.gesture(GESTURE_RIGHT)
+  ok('w prawo z listy tez wraca do podsumowania', page.state.view === VIEW.DONE, nazwa(page.state.view))
+  page.showView(VIEW.SETS)
 
   section('Nazwa cwiczenia jezdzi tylko wtedy, gdy musi')
   // Szerokosc liczona po znakach zawsze wypadala w gore, wiec nazwy, ktore
@@ -3380,6 +3460,15 @@ async function main() {
   ok('tonaz po cwiczeniach tez cos pokazuje', p4.tonRows().filter((r) => r.sets > 0).length === 1,
     JSON.stringify(p4.tonRows()))
   ok('widac, ile czeka na wyslanie', /Czeka|Wysyłam/.test(p4.syncText()), p4.syncText())
+  {
+    // Na podsumowaniu stanu wysylki nie ma - "Wysyłam" stalo tam na koncu
+    // prawie kazdego treningu. Zaleglosc widac na ekranie czasu i na wyborze.
+    const widok = p4.state.view
+    p4.showView(VIEW.DONE)
+    ok('podsumowanie nie mowi o wysylce', !/Czeka|Wysyłam|Wysył/.test(p4.w.doneHint.attrs.text || ''),
+      p4.w.doneHint.attrs.text)
+    p4.showView(widok)
+  }
 
   // Zgasniecie ekranu w srodku treningu bez lacznosci.
   await zapisNa(czwarte.handlers)
@@ -3779,7 +3868,7 @@ async function main() {
   q.showView(VIEW.LOG)
   q.openFix(1)
   q.fixDelete()
-  q.fixDelete()
+  q.usunSerie()
   await suszW(q, h)
   ok('seria skasowana na telefonie', (phone.wpisy[1] || []).length === 1,
     String((phone.wpisy[1] || []).length))
@@ -4523,8 +4612,8 @@ async function main() {
     await seriaW(q)
     q.showView(VIEW.DONE)
     jump(1000)
-    h.gesture(GESTURE_DOWN)
-    ok('w dol z podsumowania: cwiczenia', q.state.view === VIEW.TONS, nazwa(q.state.view))
+    h.gesture(GESTURE_UP)
+    ok('gest z podsumowania: cwiczenia', q.state.view === VIEW.TONS, nazwa(q.state.view))
     const serie = q.sumy().sets
     const faza = q.state.phase
     jump(1000)
@@ -4533,6 +4622,92 @@ async function main() {
     ok('i nie zapisuje ani nie zaczyna serii', q.sumy().sets === serie && q.state.phase === faza,
       serie + ' -> ' + q.sumy().sets + ', ' + faza + ' -> ' + q.state.phase)
     zgas(q, h)
+  }
+
+  section('Podsumowanie wstrzymuje trening jak Wstrzymaj')
+  // Na podsumowaniu czas lecial dalej, a po powrocie do cwiczen przerwa
+  // stala na kilku minutach. Przycisk Wstrzymaj tez nie zatrzymywal przerwy.
+  {
+    const re = await swieza()
+    const q = re.page
+    const h = re.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await suszW(q, h)
+    await seriaW(q)
+    await suszW(q, h)
+    ok('po serii przerwa', q.state.phase === 'rest', q.state.phase)
+    phone.polecenia.length = 0
+    jump(5000)
+    const przerwa = q.fazaSek()
+    const czas = q.sessionSeconds()
+    q.showView(VIEW.DONE)
+    ok('wejscie na podsumowanie wstrzymuje', q.paused() === true)
+    jump(10 * 60 * 1000)
+    q.paint()
+    ok('czas treningu stoi', Math.abs(q.sessionSeconds() - czas) < 1, czas + ' -> ' + q.sessionSeconds())
+    ok('na ekranie tez', q.w.doneTime.attrs.text === q.clock(czas), q.w.doneTime.attrs.text)
+    ok('przerwa stoi', Math.abs(q.fazaSek() - przerwa) < 1, przerwa + ' -> ' + q.fazaSek())
+    q.state.burn = { k0: 1, k1: 0.05 }
+    q.state.burnAt = Date.now() - 60000
+    const kcal = q.state.burnKcal
+    q.addBurn(150)
+    ok('kalorie stoja', q.state.burnKcal === kcal, kcal + ' -> ' + q.state.burnKcal)
+    jump(1000)
+    h.gesture(GESTURE_UP)
+    ok('lista cwiczen nie wznawia', q.state.view === VIEW.TONS && q.paused() === true)
+    jump(1000)
+    h.gesture(GESTURE_DOWN)
+    ok('z listy na podsumowanie, dalej wstrzymany', q.state.view === VIEW.DONE && q.paused() === true)
+    q.w.doneBack.onClick()
+    ok('powrot do cwiczen wznawia', q.paused() === false && q.state.view === VIEW.SETS)
+    ok('przerwa idzie od tego, na czym stanela', Math.abs(q.fazaSek() - przerwa) < 1,
+      przerwa + ' -> ' + q.fazaSek())
+    jump(3000)
+    ok('i znowu leci', q.fazaSek() > przerwa + 2, String(q.fazaSek()))
+    ok('ekran nie mowi WSTRZYMANY', (q.paint(), q.w.phase.attrs.text === 'PRZERWA'), q.w.phase.attrs.text)
+    await suszW(q, h)
+    ok('telefon dostal wstrzymanie i wznowienie', phone.polecenia.join(',') === 'PAUSE,RESUME',
+      phone.polecenia.join(','))
+
+    // Wstrzymal recznie - podsumowanie go nie wznawia.
+    q.togglePause()
+    q.showView(VIEW.DONE)
+    q.w.doneBack.onClick()
+    ok('recznie wstrzymany zostaje wstrzymany', q.paused() === true)
+    q.togglePause()
+    ok('Wstrzymaj tez zatrzymuje przerwe', (() => {
+      q.togglePause()
+      const a = q.fazaSek()
+      jump(60000)
+      const b = q.fazaSek()
+      q.togglePause()
+      return Math.abs(b - a) < 1
+    })())
+
+    // Zgasniecie ekranu na podsumowaniu - wraca podsumowanie, nie seria
+    // pod wstrzymaniem, ktora pytalaby o wznowienie.
+    q.showView(VIEW.DONE)
+    const od = q.state.pauzaOd
+    q.rememberNow()
+    zgas(q, h)
+    const r2 = loadPage(phone)
+    r2.page.build()
+    await flush(); await flush(); await flush()
+    const q2 = r2.page
+    ok('po restarcie dalej podsumowanie', q2.state.view === VIEW.DONE, nazwa(q2.state.view))
+    ok('i dalej wstrzymany', q2.paused() === true)
+
+    // Koniec z podsumowania: o godzinie wstrzymania, nie po kwadransie stania.
+    jump(15 * 60 * 1000)
+    const polecenia = []
+    const queue = q2.queue
+    q2.queue = function (m, par) { polecenia.push([m, par]); return queue.apply(this, arguments) }
+    q2.w.doneBtn.onClick()
+    const fin = polecenia.filter((x) => x[0] === 'FINISH')[0]
+    ok('koniec o godzinie wstrzymania', !!fin && !!od && fin[1].endedAt === od,
+      fin ? fin[1].endedAt + ' vs ' + od : 'brak FINISH')
+    zgas(q2, r2.handlers)
   }
 
   section('Pod pytaniem o wznowienie nic nie przeswituje')
