@@ -151,7 +151,8 @@ fun GymBroApp() {
                     planRepo,
                     SessionRepository(context),
                     ProfileRepository(context),
-                    GymRepository(context)
+                    GymRepository(context),
+                    pl.gymbro.data.BodyRepository(context)
                 )
             }
         }

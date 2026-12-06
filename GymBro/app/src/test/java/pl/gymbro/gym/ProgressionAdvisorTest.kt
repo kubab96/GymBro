@@ -290,14 +290,107 @@ class ProgressionAdvisorTest {
         assertTrue(a?.kind != ProgressionAdvisor.Kind.SET_UP)
     }
 
-    // ---- Zastoj -----------------------------------------------------------
+    // ---- Zastoj i spadek (praktyka trenera, progresja.md krok 6) ---------
+
+    private val dzien = 24L * 60 * 60 * 1000
+
+    /** Sesja z data: [d] dni od poczatku historii. Zastoj liczy sie w tygodniach. */
+    private fun dnia(d: Int, weight: Double, reps: Int, n: Int = 4, rir: Int? = null) =
+        ProgressionAdvisor.Outing(
+            (0 until n).map {
+                SetEntry(
+                    sessionId = d.toLong(), exerciseId = 1, setIndex = it,
+                    weightKg = weight, reps = reps, rir = rir, doneAt = d * dzien + it
+                )
+            }
+        )
+
+    /** Raz w tygodniu przez szesc tygodni to samo 4 x 10 na 80 kg, od najnowszej. */
+    private fun stoi(reps: Int = 10, n: Int = 4) = (42 downTo 0 step 7).map { dnia(it, 80.0, reps, n) }
 
     @Test
-    fun `trzy sesje na granicy bez poprawy proponuja zejscie`() {
-        val a = advise(List(3) { outing(80.0, 10, rir = 0) })
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_DOWN, a?.kind)
-        assertEquals(72.0, a?.weightKg!!, 0.1)
-        assertTrue("zejscie ma byc odznaczone", !a.preselected)
+    fun `cztery tygodnie bez poprawy na masie dokladaja serie`() {
+        val a = advise(stoi(), phase = Phase.BULK)
+        assertEquals(ProgressionAdvisor.Kind.SET_UP, a?.kind)
+        assertEquals(5, a?.sets)
+        assertTrue(a!!.reason, a.reason.contains("4 tygodni"))
+        assertTrue(a.preselected)
+    }
+
+    @Test
+    fun `utrzymanie wagi zachowuje sie jak masa`() {
+        assertEquals(ProgressionAdvisor.Kind.SET_UP, advise(stoi(), phase = Phase.MAINTAIN)?.kind)
+    }
+
+    @Test
+    fun `na redukcji utrzymanie wyniku to sukces, nie zejscie`() {
+        val a = advise(stoi(), phase = Phase.CUT)
+        assertEquals(ProgressionAdvisor.Kind.HOLD, a?.kind)
+        assertTrue(a!!.reason, a.reason.contains("sukces"))
+        assertNull("bez zmian w planie", a.sets)
+    }
+
+    @Test
+    fun `trzy sesje bez poprawy w jednym tygodniu to jeszcze nie zastoj`() {
+        // Dotad trzy sesje wystarczaly - przy treningu trzy razy w tygodniu
+        // to byl tydzien, a karta mowila o zastoju i proponowala zejscie.
+        val a = advise(listOf(dnia(6, 80.0, 10, rir = 0), dnia(3, 80.0, 10, rir = 0), dnia(0, 80.0, 10, rir = 0)))
+        assertTrue("$a", a?.kind != ProgressionAdvisor.Kind.WEIGHT_DOWN && a?.kind != ProgressionAdvisor.Kind.SET_UP)
+    }
+
+    @Test
+    fun `jedno powtorzenie wiecej w oknie to postep, nie zastoj`() {
+        val historia = stoi().toMutableList()
+        historia[2] = dnia(28, 80.0, 10).let { ProgressionAdvisor.Outing(it.sets.mapIndexed { i, s -> if (i == 0) s.copy(reps = 11) else s }) }
+        val a = advise(historia, phase = Phase.BULK)
+        assertTrue("$a", a?.kind != ProgressionAdvisor.Kind.SET_UP)
+    }
+
+    @Test
+    fun `wiekszy ciezar w oknie to postep, choc powtorzen mniej`() {
+        val historia = listOf(
+            dnia(42, 80.0, 10), dnia(35, 80.0, 10), dnia(28, 81.4, 8),
+            dnia(21, 80.0, 10), dnia(14, 80.0, 10), dnia(7, 80.0, 10), dnia(0, 80.0, 10)
+        )
+        val a = advise(historia, phase = Phase.BULK)
+        assertTrue("$a", a?.kind != ProgressionAdvisor.Kind.SET_UP)
+    }
+
+    @Test
+    fun `lzej przy tym samym wyniku to postep, gdy zapasowi mozna wierzyc`() {
+        val z = { d: Int, rir: Int -> dnia(d, 80.0, 10, rir = rir) }
+        val historia = listOf(z(42, 2), z(35, 2), z(28, 1), z(21, 1), z(14, 0), z(7, 0), z(0, 0))
+        assertEquals("zapas rosl - bylo coraz lzej", ProgressionAdvisor.Kind.REPS_GOAL,
+            ProgressionAdvisor.advise(item(), historia, barbell, TrainingGoal.MIXED, Phase.BULK)?.kind)
+        assertEquals("zapas bez zmiennosci nic nie mowi", ProgressionAdvisor.Kind.SET_UP,
+            ProgressionAdvisor.advise(item(), historia, barbell, TrainingGoal.MIXED, Phase.BULK, rirUseless = true)?.kind)
+    }
+
+    @Test
+    fun `zastoj ponizej dolu zakresu schodzi z ciezaru w kazdej fazie`() {
+        listOf(Phase.BULK, Phase.MAINTAIN, Phase.CUT).forEach { faza ->
+            val a = advise(stoi(reps = 7), phase = faza)
+            assertEquals("faza $faza", ProgressionAdvisor.Kind.WEIGHT_DOWN, a?.kind)
+            assertEquals(72.0, a?.weightKg!!, 0.1)
+            assertTrue("zejscie ma byc odznaczone", !a.preselected)
+        }
+    }
+
+    @Test
+    fun `zastoj na sile i przy komplecie serii schodzi z ciezaru`() {
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_DOWN,
+            advise(stoi(), goal = TrainingGoal.STRENGTH, phase = Phase.BULK)?.kind)
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_DOWN,
+            advise(stoi(n = 6), item = item(sets = 6), phase = Phase.BULK)?.kind)
+    }
+
+    @Test
+    fun `na masie przy wadze, ktora nie rosnie, najpierw jedzenie`() {
+        val a = ProgressionAdvisor.advise(item(), stoi(), barbell, TrainingGoal.MIXED, Phase.BULK, weightFlat = true)
+        assertEquals(ProgressionAdvisor.Kind.HOLD, a?.kind)
+        assertTrue(a!!.reason, a.reason.contains("250 kcal"))
+        val utrzymanie = ProgressionAdvisor.advise(item(), stoi(), barbell, TrainingGoal.MIXED, Phase.MAINTAIN, weightFlat = true)
+        assertEquals("przy utrzymaniu waga ma stac", ProgressionAdvisor.Kind.SET_UP, utrzymanie?.kind)
     }
 
     @Test
@@ -308,11 +401,83 @@ class ProgressionAdvisorTest {
         assertEquals("tonaz rosl - to postep", ProgressionAdvisor.Kind.REPS_GOAL, a?.kind)
     }
 
+    /** Dwa ostatnie treningi wyraznie slabsze od tych sprzed nich. */
+    private fun spada(sets: Int = 4) = listOf(
+        dnia(21, 80.0, 8, sets), dnia(14, 80.0, 8, sets), dnia(7, 80.0, 10, sets), dnia(0, 80.0, 10, sets)
+    )
+
     @Test
-    fun `na redukcji zastoj zglaszamy pozniej`() {
-        val trzy = List(3) { outing(80.0, 10, rir = 0) }
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_DOWN, advise(trzy, phase = Phase.MAINTAIN)?.kind)
-        assertTrue(advise(trzy, phase = Phase.CUT)?.kind != ProgressionAdvisor.Kind.WEIGHT_DOWN)
+    fun `spadek wynikow na masie odejmuje serie na chwile`() {
+        val a = advise(spada(), phase = Phase.BULK)
+        assertEquals(ProgressionAdvisor.Kind.SET_DOWN, a?.kind)
+        assertEquals(3, a?.sets)
+        assertTrue(a!!.reason, a.reason.contains("wrócimy do 4"))
+        assertTrue("krok w tyl przychodzi odznaczony", !a.preselected)
+    }
+
+    @Test
+    fun `spadek na redukcji odejmuje serie, nie ciezar`() {
+        val a = advise(spada(), phase = Phase.CUT)
+        assertEquals(ProgressionAdvisor.Kind.SET_DOWN, a?.kind)
+        assertTrue(a!!.reason, a.reason.contains("ciężar zostaje"))
+    }
+
+    @Test
+    fun `jeden slaby trening to nie spadek`() {
+        val historia = listOf(dnia(14, 80.0, 8), dnia(7, 80.0, 10), dnia(0, 80.0, 10))
+        assertTrue(advise(historia, phase = Phase.BULK)?.kind != ProgressionAdvisor.Kind.SET_DOWN)
+    }
+
+    @Test
+    fun `mniej powtorzen po podbiciu ciezaru to nie spadek`() {
+        // 12 na 80 i 9 na 81,4 wychodzilo z rownowaznosci jako piec procent mniej.
+        val historia = listOf(dnia(14, 81.4, 9), dnia(7, 81.4, 9), dnia(0, 80.0, 12))
+        assertTrue(advise(historia, item = item(target = 81.4), phase = Phase.BULK)?.kind != ProgressionAdvisor.Kind.SET_DOWN)
+    }
+
+    @Test
+    fun `spadek przy dwoch seriach schodzi z ciezaru`() {
+        val a = advise(spada(sets = 2), item = item(sets = 2), phase = Phase.BULK)
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_DOWN, a?.kind)
+    }
+
+    @Test
+    fun `seria wraca, gdy wyniki sie odbily`() {
+        // Trzy serie po odjeciu, wynik lepszy niz w ostatnim slabym treningu.
+        val historia = listOf(dnia(28, 80.0, 10, 3)) + spada()
+        val a = advise(historia, item = item(sets = 3), phase = Phase.BULK)
+        assertEquals(ProgressionAdvisor.Kind.SET_UP, a?.kind)
+        assertEquals(4, a?.sets)
+        assertTrue(a!!.preselected)
+    }
+
+    @Test
+    fun `seria nie wraca po jednym treningu bez odbicia i nie odejmuje kolejnej`() {
+        val historia = listOf(dnia(28, 80.0, 8, 3)) + spada()
+        val a = advise(historia, item = item(sets = 3), phase = Phase.BULK)
+        assertEquals(ProgressionAdvisor.Kind.HOLD, a?.kind)
+        assertNull(a?.sets)
+    }
+
+    @Test
+    fun `na masie seria wraca po dwoch treningach, na redukcji tylko po odbiciu`() {
+        val historia = listOf(dnia(35, 80.0, 8, 3), dnia(28, 80.0, 8, 3)) + spada()
+        assertEquals(ProgressionAdvisor.Kind.SET_UP,
+            advise(historia, item = item(sets = 3), phase = Phase.BULK)?.kind)
+        assertTrue(advise(historia, item = item(sets = 3), phase = Phase.CUT)?.kind != ProgressionAdvisor.Kind.SET_UP)
+    }
+
+    @Test
+    fun `serie zmniejszone recznie, bez spadku, nie wracaja same`() {
+        val historia = listOf(dnia(21, 80.0, 10, 3), dnia(14, 80.0, 10, 4), dnia(7, 80.0, 10, 4))
+        assertTrue(advise(historia, item = item(sets = 3), phase = Phase.BULK)?.kind != ProgressionAdvisor.Kind.SET_UP)
+    }
+
+    @Test
+    fun `seria mniej po przyjeciu zmienia plan`() {
+        val po = ProgressionAdvisor.applyTo(item().copy(advice = StoredAdvice(kind = "SET_DOWN", sets = 3)))
+        assertEquals(3, po.sets)
+        assertTrue(ProgressionAdvisor.stillFits(item(progress = ProgressMode.NO_WEIGHT).copy(advice = StoredAdvice(kind = "SET_DOWN", sets = 3))))
     }
 
     // ---- Kiedy milczymy ---------------------------------------------------
@@ -385,7 +550,7 @@ class ProgressionAdvisorTest {
 
     @Test
     fun `blokada dokladania nie blokuje zejscia po zastoju`() {
-        val zastoj = List(3) { outing(80.0, 10, rir = 0) }
+        val zastoj = stoi(reps = 7)
         listOf(ProgressMode.NO_WEIGHT, ProgressMode.NO_REPS).forEach { tryb ->
             val a = advise(zastoj, item = item(progress = tryb))
             assertEquals("tryb $tryb", ProgressionAdvisor.Kind.WEIGHT_DOWN, a?.kind)

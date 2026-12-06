@@ -1,6 +1,9 @@
 package pl.gymbro.gym
 
+import pl.gymbro.data.BodyRepository
 import pl.gymbro.data.GymRepository
+import pl.gymbro.data.Phase
+import pl.gymbro.data.WeightTrend
 import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.ProfileRepository
@@ -27,6 +30,7 @@ object ProgressionReview {
         sessionRepo: SessionRepository,
         profileRepo: ProfileRepository,
         gymRepo: GymRepository,
+        bodyRepo: BodyRepository,
         session: Session
     ): List<ProgressionAdvisor.Advice> {
         val planId = session.planId ?: return emptyList()
@@ -36,6 +40,14 @@ object ProgressionReview {
         val profile = profileRepo.get()
         val inventory = gymRepo.inventory()
         val ids = items.map { it.exerciseId }
+
+        // Masa ciała wchodzi tylko na masie i tylko przy wiarygodnym ważeniu -
+        // reszta progów jest w WeightTrend.notGaining. Ważenia czytamy dopiero,
+        // gdy mogą coś zmienić.
+        val weightFlat = profile.phase == Phase.BULK && WeightTrend.notGaining(
+            bodyRepo.recent(WEIGH_INS).map { it.measuredAt to it.weightKg },
+            session.endedAt ?: System.currentTimeMillis()
+        )
 
         val thisSession = sessionRepo.setsBySessionGrouped(session.id)
         val earlier = sessionRepo.recentSessionsForMany(ids, HISTORY_DEPTH, session.id)
@@ -62,7 +74,8 @@ object ProgressionReview {
                 goal = item.goal ?: profile.trainingGoal,
                 phase = profile.phase,
                 rirUseless = useless,
-                daysSincePrevious = null
+                daysSincePrevious = null,
+                weightFlat = weightFlat
             )
         }
     }
@@ -104,8 +117,17 @@ object ProgressionReview {
         return (wygodne + wyzej).sorted()
     }
 
-    /** Ile wcześniejszych sesji bierzemy pod uwagę przy liczeniu zastoju. */
-    private const val HISTORY_DEPTH = 6
+    /**
+     * Ile wcześniejszych sesji bierzemy pod uwagę przy liczeniu zastoju.
+     *
+     * Było sześć, gdy zastój liczył się w sesjach. Teraz to cztery tygodnie
+     * plus cztery przed nimi do porównania - przy ćwiczeniu trzy razy
+     * w tygodniu to dwadzieścia cztery sesje.
+     */
+    private const val HISTORY_DEPTH = 24
+
+    /** Ważeń z ośmiu tygodni - z zapasem na kilka odczytów dziennie. */
+    private const val WEIGH_INS = 120
 
     /** Ile progów w każdą stronę od planu - przy 2,5 kg to pięćdziesiąt kilo. */
     private const val STEP_SPAN = 20
@@ -127,6 +149,7 @@ object ProgressionReview {
         sessionRepo: SessionRepository,
         profileRepo: ProfileRepository,
         gymRepo: GymRepository,
+        bodyRepo: BodyRepository,
         session: Session
     ): Int {
         val planId = session.planId ?: return 0
@@ -134,7 +157,7 @@ object ProgressionReview {
         // z tego nie wyszlo. Inaczej doliczanie wracaloby przy kazdym
         // otwarciu aplikacji i wskrzeszalo odrzucone podpowiedzi.
         sessionRepo.markAdvised(session.id)
-        val found = forSession(planRepo, sessionRepo, profileRepo, gymRepo, session)
+        val found = forSession(planRepo, sessionRepo, profileRepo, gymRepo, bodyRepo, session)
         val byItem = found.associateBy { it.item.id }
         val done = sessionRepo.setsBySessionGrouped(session.id)
 
@@ -220,7 +243,8 @@ object ProgressionReview {
             ProgressionAdvisor.Kind.REPS_UP ->
                 item.copy(repsTo = advice.repsTo ?: item.repsTo)
 
-            ProgressionAdvisor.Kind.SET_UP ->
+            ProgressionAdvisor.Kind.SET_UP,
+            ProgressionAdvisor.Kind.SET_DOWN ->
                 item.copy(sets = advice.sets ?: item.sets)
 
             ProgressionAdvisor.Kind.HOLD,
@@ -245,10 +269,11 @@ object ProgressionReview {
         planRepo: PlanRepository,
         sessionRepo: SessionRepository,
         profileRepo: ProfileRepository,
-        gymRepo: GymRepository
+        gymRepo: GymRepository,
+        bodyRepo: BodyRepository
     ): Int {
         val session = sessionRepo.lastUnadvised() ?: return 0
-        return saveFor(planRepo, sessionRepo, profileRepo, gymRepo, session)
+        return saveFor(planRepo, sessionRepo, profileRepo, gymRepo, bodyRepo, session)
     }
 
     /** Krótki opis zmiany, do pokazania w karcie. */
@@ -260,7 +285,7 @@ object ProgressionReview {
             "zakres ${advice.item.repsFrom}-${advice.item.repsTo} " +
                 "na ${advice.item.repsFrom}-${advice.repsTo}"
 
-        ProgressionAdvisor.Kind.SET_UP ->
+        ProgressionAdvisor.Kind.SET_UP, ProgressionAdvisor.Kind.SET_DOWN ->
             "${advice.item.sets} na ${advice.sets} serie"
 
         ProgressionAdvisor.Kind.HOLD -> "bez zmian"

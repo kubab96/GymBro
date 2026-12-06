@@ -35,7 +35,7 @@ object ProgressionAdvisor {
      * miały rosnąć, ale nikt o tym nie mówił, a karta milczała przez kilka
      * treningów z rzędu i wyglądała jak brak progresji.
      */
-    enum class Kind { WEIGHT_UP, REPS_UP, SET_UP, WEIGHT_DOWN, HOLD, REPS_GOAL }
+    enum class Kind { WEIGHT_UP, REPS_UP, SET_UP, WEIGHT_DOWN, SET_DOWN, HOLD, REPS_GOAL }
 
     data class Advice(
         val item: PlanItem,
@@ -68,12 +68,18 @@ object ProgressionAdvisor {
 
         /** Tonaż serii roboczych: suma ciężar x powtórzenia. */
         val tonnage: Double = working.sumOf { it.weightKg * it.reps }
+
+        /** Kiedy była ta sesja - godzina ostatniej serii. Zastój liczy się w tygodniach. */
+        val at: Long = sets.maxOfOrNull { it.doneAt } ?: 0L
     }
 
     /**
      * @param history sesje z tym ćwiczeniem, od najnowszej, wraz z bieżącą.
      * @param ladder osiągalne ciężary, rosnąco. Pusta = ciężar dowolny.
      * @param rirUseless zapas bez zmienności nic nie niesie - patrz [rirIsUseless].
+     * @param weightFlat masa ciała wiarygodnie stoi albo spada - patrz
+     *   [ProgressionReview]. false także wtedy, gdy nikt się nie waży: brak
+     *   danych to zachowanie domyślne, nie podejrzenie.
      */
     fun advise(
         item: PlanItem,
@@ -82,7 +88,8 @@ object ProgressionAdvisor {
         goal: TrainingGoal,
         phase: Phase,
         rirUseless: Boolean = false,
-        daysSincePrevious: Int? = null
+        daysSincePrevious: Int? = null,
+        weightFlat: Boolean = false
     ): Advice? {
         val mode = item.progress
         if (mode == ProgressMode.OFF) return null
@@ -97,6 +104,11 @@ object ProgressionAdvisor {
         val previous = history.getOrNull(1)
         val rir = if (rirUseless) null else now.minRir
         val step = smallestStepPercent(item, ladder, now.topWeight)
+
+        // Seria odjęta po spadku wyników: najpierw sprawdzamy, czy już wracać.
+        // Przed wszystkim innym - inaczej po odbiciu poszedłby ciężar w górę,
+        // a odjęta seria zostałaby w planie na zawsze.
+        afterSetDown(item, history, phase, rirUseless)?.let { return it }
 
         // ---- Krok 1 i 2: co podnosić ----
         // Zakres wyczerpany liczymy z sumy powtórzeń, nie z najsłabszej serii.
@@ -124,7 +136,7 @@ object ProgressionAdvisor {
         // powtórzeń na następny raz. Nigdy cisza: milczenie przez kilka
         // treningów wyglądało jak zepsuta progresja.
         if (!atTop && !plenty) {
-            return stallAdvice(item, history, now, phase, rir)
+            return stallAdvice(item, history, now, phase, goal, rirUseless, weightFlat)
                 ?: catchUp(item, now)
                 ?: repsAdvice(item, now, previous)
         }
@@ -229,7 +241,7 @@ object ProgressionAdvisor {
                 repsTo = a.repsTo ?: item.repsTo
             )
             Kind.REPS_UP.name -> item.copy(repsTo = a.repsTo ?: item.repsTo)
-            Kind.SET_UP.name -> item.copy(sets = a.sets ?: item.sets)
+            Kind.SET_UP.name, Kind.SET_DOWN.name -> item.copy(sets = a.sets ?: item.sets)
             else -> item
         }
     }
@@ -661,43 +673,233 @@ object ProgressionAdvisor {
 
     // ---- Zastój -----------------------------------------------------------
 
+    /*
+     * Reguły z tej części to praktyka trenera (A. Czerw), nie wynik badań -
+     * patrz `docs/progresja.md`, krok 6. Dotąd zastój liczył się w sesjach
+     * (trzy, na redukcji sześć) i zawsze kończył się propozycją zejścia
+     * z ciężaru o dziesięć procent. Na masie to odpowiedź na odwrót: wyniki
+     * stoją, bo bodźca jest za mało, a zejście go jeszcze zmniejsza.
+     */
+
+    /**
+     * Wynik jednej sesji jako jedna liczba: szacowany ciężar maksymalny ze
+     * średniej serii na ciężarze roboczym. Dzięki temu „więcej powtórzeń",
+     * „większy ciężar" i - przy wiarygodnym zapasie - „lżej poszło" dają się
+     * porównać ze sobą.
+     *
+     * Ćwiczenie bez ciężaru (podciąganie z masą ciała) porównuje same
+     * powtórzenia.
+     */
+    private fun score(o: Outing, withRir: Boolean): Double {
+        val reps = o.avgReps + if (withRir) (o.minRir ?: 0).coerceAtLeast(0) else 0
+        if (o.topWeight <= 0.0) return reps
+        return o.topWeight * (1.0 + reps / EPLEY_DIVISOR)
+    }
+
+    /** Zapas liczy się do wyniku tylko wtedy, gdy podano go wszędzie, gdzie porównujemy. */
+    private fun rirComparable(outings: List<Outing>, rirUseless: Boolean): Boolean =
+        !rirUseless && outings.all { it.minRir != null }
+
+    /**
+     * Wyniki stoją: od [STALL_WEEKS] tygodni żadna sesja nie pobiła najlepszej
+     * sprzed tego okresu - ani ciężarem, ani wynikiem.
+     *
+     * W tygodniach, nie w sesjach: ćwiczenie robione raz w tygodniu po trzech
+     * sesjach miało za sobą trzy tygodnie, a robione trzy razy w tygodniu -
+     * jeden, i oba dostawały tę samą diagnozę. Porównanie idzie do sesji
+     * z poprzednich czterech tygodni, nie z całej historii - rekord sprzed
+     * pół roku, przed przerwą, nie jest punktem odniesienia.
+     */
+    private fun stalled(history: List<Outing>, rirUseless: Boolean): Boolean {
+        val now = history.firstOrNull() ?: return false
+        if (now.at <= 0L) return false
+        val windowStart = now.at - STALL_WEEKS * WEEK_MS
+        val window = history.filter { it.at > windowStart }
+        val before = history.filter { it.at <= windowStart && it.at > windowStart - STALL_WEEKS * WEEK_MS }
+        if (window.size < STALL_MIN_OUTINGS || before.isEmpty()) return false
+
+        val withRir = rirComparable(window + before, rirUseless)
+        val best = before.maxOf { score(it, withRir) }
+        val heaviest = before.maxOf { it.topWeight }
+        return window.none { it.topWeight > heaviest + 0.01 || score(it, withRir) > best + 1e-6 }
+    }
+
+    /**
+     * Wyniki spadają: dwie ostatnie sesje wyraźnie słabsze od najlepszej
+     * z czterech tygodni przed nimi.
+     *
+     * Dwie, bo jeden słaby dzień to niewyspanie, nie trend. I tylko na tym
+     * samym albo lżejszym ciężarze: po podbiciu ciężaru powtórzeń jest mniej
+     * z definicji, a równoważność Epleya tego nie wyrównuje - 12 na 80 kg
+     * i 9 na 81,4 wychodziło jako spadek o pięć procent.
+     */
+    private fun falling(history: List<Outing>, rirUseless: Boolean): Boolean {
+        val now = history.getOrNull(0) ?: return false
+        val prev = history.getOrNull(1) ?: return false
+        val earlier = history.drop(2).filter { it.at >= prev.at - STALL_WEEKS * WEEK_MS }
+        if (earlier.isEmpty()) return false
+
+        val withRir = rirComparable(earlier + now + prev, rirUseless)
+        val best = earlier.maxBy { score(it, withRir) }
+        val limit = score(best, withRir) * (1.0 - DROP_PERCENT / 100.0)
+        return listOf(now, prev).all {
+            it.topWeight <= best.topWeight + 0.01 && score(it, withRir) < limit
+        }
+    }
+
     private fun stallAdvice(
         item: PlanItem,
         history: List<Outing>,
         now: Outing,
         phase: Phase,
-        rir: Int?
+        goal: TrainingGoal,
+        rirUseless: Boolean,
+        weightFlat: Boolean
     ): Advice? {
         if (item.repsTo <= 0) return null
 
-        // Ile sesji pod rząd stoisz na tym ciężarze bez dobicia zakresu.
-        val stuck = history.takeWhile {
-            abs(it.topWeight - now.topWeight) < 0.01 &&
-                !rangeDone(it.topSets, item.repsFrom, item.repsTo, item.sets)
-        }.size
+        if (falling(history, rirUseless)) return fallingAdvice(item, now, phase)
+        if (!stalled(history, rirUseless)) return null
+
+        // Cztery tygodnie poniżej dołu zakresu to nie brak bodźca, tylko za
+        // duży ciężar - seria więcej nic tu nie da, w żadnej fazie.
+        if (item.repsFrom > 0 && now.minReps < item.repsFrom) {
+            return weightDown(
+                item, now,
+                "Od $STALL_WEEKS tygodni nie dochodzisz do ${powtorzen(item.repsFrom)} w serii. " +
+                    "Lżejszy ciężar pozwoli znowu ruszyć."
+            )
+        }
 
         // Na redukcji utrzymanie ciężaru jest sukcesem, nie zastojem.
-        val limit = if (phase == Phase.CUT) STALL_CUT else STALL_NORMAL
-        if (stuck < limit) return null
+        if (phase == Phase.CUT) {
+            val przy = if (item.hasTargetWeight) " ${fmt(now.topWeight)} kg" else " wynik"
+            return Advice(
+                item = item,
+                kind = Kind.HOLD,
+                reason = "Na redukcji utrzymujesz$przy od $STALL_WEEKS tygodni - to sukces, nie zastój.",
+                preselected = false
+            )
+        }
 
-        // Tonaż rośnie - to postęp wewnątrz zakresu, nie zastój.
-        val oldest = history.getOrNull(stuck - 1)
-        if (oldest != null && now.tonnage > oldest.tonnage + 0.01) return null
+        // Dla samej siły serie mają słabe uzasadnienie (krok 5), a przy
+        // komplecie serii nie ma już czego dokładać - zostaje stare zejście.
+        if (goal == TrainingGoal.STRENGTH || item.sets >= MAX_SETS) {
+            return weightDown(
+                item, now,
+                "Od $STALL_WEEKS tygodni wyniki stoją w miejscu. Lżejszy ciężar pozwoli znowu ruszyć."
+            )
+        }
 
-        val below = item.repsFrom > 0 && now.minReps < item.repsFrom
-        val grinding = rir == 0
-        if (!below && !grinding) return null
+        // Na masie wyniki bez ruchu przy wadze bez ruchu znaczą zwykle za mało
+        // jedzenia, nie za mało serii. Tylko przy wiarygodnym ważeniu - kto
+        // się nie waży, dostaje serię jak wszyscy.
+        if (phase == Phase.BULK && weightFlat) {
+            return Advice(
+                item = item,
+                kind = Kind.HOLD,
+                reason = "Od $STALL_WEEKS tygodni wyniki stoją, a waga nie rośnie - na masie to zwykle " +
+                    "za mało jedzenia. Dołóż około 250 kcal dziennie, zanim dołożysz serię.",
+                preselected = false
+            )
+        }
 
+        return Advice(
+            item = item,
+            kind = Kind.SET_UP,
+            sets = item.sets + 1,
+            reason = "Od $STALL_WEEKS tygodni wyniki stoją w miejscu - dokładamy jedną serię.",
+            preselected = true
+        )
+    }
+
+    /**
+     * Wyniki spadają: mniej serii, nie mniej ciężaru.
+     *
+     * Na masie i przy utrzymaniu to odpoczynek na jeden-dwa treningi, po
+     * którym seria wraca ([afterSetDown]). Na redukcji - stała zmiana, bo
+     * w deficycie regeneracja jest ograniczona na dłużej. Poniżej dwóch serii
+     * nie schodzimy: doradca milczy przy jednej serii (krok 0), więc ostatnia
+     * odjęta seria wyłączałaby mu ćwiczenie.
+     */
+    private fun fallingAdvice(item: PlanItem, now: Outing, phase: Phase): Advice {
+        if (item.sets <= MIN_SETS) {
+            return weightDown(
+                item, now,
+                "Od dwóch treningów wyniki spadają, a serii mniej już nie ma. Lżejszy ciężar pozwoli znowu ruszyć."
+            )
+        }
+        return Advice(
+            item = item,
+            kind = Kind.SET_DOWN,
+            sets = item.sets - 1,
+            reason = if (phase == Phase.CUT) {
+                "Od dwóch treningów wyniki spadają. Na redukcji odejmujemy serię, ciężar zostaje."
+            } else {
+                "Od dwóch treningów wyniki spadają. Zrób jeden-dwa treningi o serię mniej, " +
+                    "potem wrócimy do ${item.sets}."
+            },
+            preselected = false
+        )
+    }
+
+    /**
+     * Co dalej po serii odjętej przy spadku wyników.
+     *
+     * Bez osobnego zapisu w bazie: odjęcie widać w historii - ostatnie jeden
+     * albo dwa treningi mają serię mniej niż te przed nimi, a te przed nimi
+     * spadały. Serię zmniejszoną ręcznie w edytorze odróżnia właśnie ten
+     * spadek - bez niego nic tu nie wraca.
+     *
+     * Masa i utrzymanie: seria wraca, gdy wynik się odbił, a najpóźniej po
+     * dwóch treningach. Redukcja: tylko po odbiciu - inaczej dalej działa
+     * zwykła reguła spadku i może odjąć kolejną.
+     */
+    private fun afterSetDown(
+        item: PlanItem,
+        history: List<Outing>,
+        phase: Phase,
+        rirUseless: Boolean
+    ): Advice? {
+        val j = history.indexOfFirst { it.working.size > item.sets }
+        if (j !in 1..2) return null
+        if (history.take(j).any { it.working.size != item.sets }) return null
+        val before = history.drop(j)
+        if (!falling(before, rirUseless)) return null
+
+        val withRir = rirComparable(listOf(history[0], history[j]), rirUseless)
+        val recovered = score(history[0], withRir) > score(history[j], withRir) + 1e-6
+        if (recovered || (j == 2 && phase != Phase.CUT)) {
+            return Advice(
+                item = item,
+                kind = Kind.SET_UP,
+                sets = item.sets + 1,
+                reason = if (recovered) {
+                    "Wyniki się odbiły - wracamy do ${item.sets + 1} serii."
+                } else {
+                    "Dwa treningi z serią mniej za tobą - wracamy do ${item.sets + 1} serii."
+                },
+                preselected = true
+            )
+        }
+        if (j == 1) {
+            return Advice(
+                item = item,
+                kind = Kind.HOLD,
+                reason = "Wyniki jeszcze nie wróciły - zostań przy ${item.sets} seriach jeszcze jeden trening.",
+                preselected = false
+            )
+        }
+        return null
+    }
+
+    private fun weightDown(item: PlanItem, now: Outing, reason: String): Advice {
         val target = now.topWeight * (1.0 - DELOAD_PERCENT / 100.0)
         return Advice(
             item = item,
             kind = Kind.WEIGHT_DOWN,
             weightKg = (target * 10).roundToInt() / 10.0,
-            reason = if (below) {
-                "Od $stuck treningów nie dochodzisz do ${powtorzen(item.repsFrom)} w serii. Lżejszy ciężar pozwoli znowu ruszyć."
-            } else {
-                "Od $stuck treningów stoisz w miejscu, a każda seria idzie do upadku. Lżejszy ciężar pozwoli znowu ruszyć."
-            },
+            reason = reason,
             preselected = false
         )
     }
@@ -758,8 +960,24 @@ object ProgressionAdvisor {
     /** Górna granica objętości: Baz-Valle podaje 12-20 serii na partię. */
     private const val MAX_SETS = 6
 
-    private const val STALL_NORMAL = 3
-    private const val STALL_CUT = 6
+    /** Ile tygodni bez poprawy to zastój. Praktyka trenera, nie badanie. */
+    const val STALL_WEEKS = 4
+
+    /** Ile sesji w tym okresie, żeby mówić o zastoju, a nie o rzadkim treningu. */
+    private const val STALL_MIN_OUTINGS = 3
+
+    /**
+     * Od ilu procent gorszego wyniku mówimy o spadku. Dwa i pół procent
+     * szacowanego maksimum to mniej więcej jedno powtórzenie mniej w każdej
+     * serii przy dziesięciu. Konwencja.
+     */
+    private const val DROP_PERCENT = 2.5
+
+    /** Poniżej tylu serii nie odejmujemy - patrz [fallingAdvice]. */
+    private const val MIN_SETS = 2
+
+    private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
+
     private const val DELOAD_PERCENT = 10.0
 
     /** Po tylu dniach przerwy to powrót, nie progresja. */

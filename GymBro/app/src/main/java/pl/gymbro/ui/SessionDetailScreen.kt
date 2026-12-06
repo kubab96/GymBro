@@ -662,7 +662,7 @@ private fun ProposalsCard(unitName: String?, items: List<PlanItem>, onOpen: (Pla
                             adviceTitle(a) + " · " +
                                 (change?.let { it.first + " → " + it.second } ?: adviceText(item, a)),
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (a.kind == "WEIGHT_DOWN") MaterialTheme.colorScheme.tertiary
+                            color = if (isStepBack(a)) MaterialTheme.colorScheme.tertiary
                             else MaterialTheme.colorScheme.secondary
                         )
                     }

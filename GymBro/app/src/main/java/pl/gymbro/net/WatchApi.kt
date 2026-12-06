@@ -348,7 +348,7 @@ class WatchApi(context: Context) {
                 // wracalo z awaria, zegarek ponawial je w kolko, a trening na
                 // telefonie trwal dalej, choc na nadgarstku byl juz zamkniety.
                 runCatching {
-                    ProgressionReview.saveFor(planRepo, sessionRepo, profileRepo, gymRepo, s)
+                    ProgressionReview.saveFor(planRepo, sessionRepo, profileRepo, gymRepo, bodyRepo, s)
                 }.onFailure { pl.gymbro.CrashLog.note(app, "propozycje po treningu z zegarka", it) }
                 // Trening konczy sie wtedy, gdy nacisnales koniec na zegarku,
                 // a nie wtedy, gdy telefon o tym uslyszal - przy synchronizacji

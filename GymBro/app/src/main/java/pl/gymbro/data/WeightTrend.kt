@@ -83,4 +83,60 @@ object WeightTrend {
         val sxy = xs.indices.sumOf { (xs[it] - mx) * (ys[it] - my) }
         return sxy / sxx * 7.0
     }
+
+    /**
+     * Czy masa wiarygodnie nie rośnie - dla doradcy progresji na masie.
+     *
+     * Progi wejścia te same co przy wydatku z bilansu energii
+     * (`kalorie.md`, rozdział 3, [pl.gymbro.nutrition.Tdee]): okno ośmiu
+     * tygodni od dziś, co najmniej cztery dni z ważeniem, rozpiętość co
+     * najmniej czterech tygodni, podłoga odchylenia ważenia 0,6 kg. Kto się
+     * waży rzadziej albo przestał się ważyć, dostaje false - brak danych nie
+     * jest dowodem, że masa stoi.
+     *
+     * „Nie rośnie" to tempo poniżej [GAIN_MIN_PERCENT] masy na tydzień, przy
+     * niepewności nachylenia nie większej niż [RATE_SD_MAX_PERCENT] - inaczej
+     * prosta z czterech ważeń nie odróżnia zera od zwykłego tempa masy
+     * (0,35%). Obie liczby to konwencje.
+     *
+     * @param points pary (czas w ms, masa), w dowolnej kolejności.
+     * @param now chwila oceny w ms - okno liczy się od niej, nie od ostatniego
+     *   ważenia, bo ważenia sprzed trzech miesięcy nic nie mówią o dzisiaj.
+     */
+    fun notGaining(points: List<Pair<Long, Double>>, now: Long): Boolean {
+        val today = Math.floorDiv(now, DAY_MS.toLong())
+        val from = today - RATE_WINDOW_DAYS + 1
+        // Kilka odczytów jednego dnia to jedno ważenie - waga rozgłasza
+        // wynik wielokrotnie.
+        val days = points
+            .filter { it.second > 0.0 }
+            .groupBy { Math.floorDiv(it.first, DAY_MS.toLong()) }
+            .filterKeys { it in from..today }
+            .map { (day, group) -> day.toDouble() to group.sumOf { it.second } / group.size }
+            .sortedBy { it.first }
+        if (days.size < pl.gymbro.nutrition.Tdee.MIN_WEIGH_INS) return false
+        if (days.last().first - days.first().first < pl.gymbro.nutrition.Tdee.MIN_SPAN_DAYS) return false
+
+        val n = days.size
+        val mx = days.sumOf { it.first } / n
+        val my = days.sumOf { it.second } / n
+        val sxx = days.sumOf { (it.first - mx) * (it.first - mx) }
+        if (sxx <= 0.0) return false
+        val slope = days.sumOf { (it.first - mx) * (it.second - my) } / sxx
+        val resid = kotlin.math.sqrt(
+            days.sumOf { val r = it.second - (my + slope * (it.first - mx)); r * r } / (n - 2)
+        )
+        val slopeSd = maxOf(resid, pl.gymbro.nutrition.Tdee.WEIGH_SD_FLOOR) / kotlin.math.sqrt(sxx)
+
+        val perWeek = slope * 7.0
+        val sdPerWeek = slopeSd * 7.0
+        if (sdPerWeek > my * RATE_SD_MAX_PERCENT / 100.0) return false
+        return perWeek < my * GAIN_MIN_PERCENT / 100.0
+    }
+
+    /** Tempo, poniżej którego na masie mówimy „waga nie rośnie". Konwencja. */
+    const val GAIN_MIN_PERCENT = 0.1
+
+    /** Największa niepewność tempa, przy której jeszcze mu wierzymy. Konwencja. */
+    const val RATE_SD_MAX_PERCENT = 0.25
 }

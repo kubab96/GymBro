@@ -557,7 +557,8 @@ fun WorkoutScreen() {
                             // musi przejść zawsze.
                             runCatching {
                                 ProgressionReview.saveFor(
-                                    planRepo, sessionRepo, profileRepo, gymRepo, done
+                                    planRepo, sessionRepo, profileRepo, gymRepo,
+                                    pl.gymbro.data.BodyRepository(context), done
                                 )
                             }.onFailure { CrashLog.note(context, "propozycje po treningu", it) }
                             sessionRepo.finish(done.id)

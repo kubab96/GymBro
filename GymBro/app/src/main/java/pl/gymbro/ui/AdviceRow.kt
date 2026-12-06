@@ -156,7 +156,7 @@ fun AdviceRow(
 
 @Composable
 private fun adviceTone(advice: StoredAdvice): Color = when {
-    advice.kind == "WEIGHT_DOWN" -> MaterialTheme.colorScheme.tertiary
+    isStepBack(advice) -> MaterialTheme.colorScheme.tertiary
     isInfoOnly(advice) -> MaterialTheme.colorScheme.onSurfaceVariant
     else -> MaterialTheme.colorScheme.secondary
 }
@@ -175,6 +175,7 @@ fun adviceTitle(advice: StoredAdvice): String = when (advice.kind) {
     "WEIGHT_DOWN" -> "Zejdź z ciężaru"
     "REPS_UP" -> "Szerszy zakres powtórzeń"
     "SET_UP" -> "Dodatkowa seria"
+    "SET_DOWN" -> "Seria mniej"
     "REPS_GOAL" -> "Cel na następny raz"
     else -> "Bez zmian"
 }
@@ -190,7 +191,7 @@ fun adviceChange(item: PlanItem, advice: StoredAdvice): Pair<String, String>? = 
             (fmtKg(advice.weightKg ?: 0.0) + " kg" + (reps?.let { " · ${item.repsFrom}-$it" } ?: ""))
     }
     "REPS_UP" -> "${item.repsFrom}-${item.repsTo} powtórzeń" to "${item.repsFrom}-${advice.repsTo} powtórzeń"
-    "SET_UP" -> plural(item.sets, "seria", "serie", "serii") to
+    "SET_UP", "SET_DOWN" -> plural(item.sets, "seria", "serie", "serii") to
         plural(advice.sets ?: item.sets, "seria", "serie", "serii")
     else -> null
 }
@@ -207,7 +208,7 @@ fun adviceText(item: PlanItem, advice: StoredAdvice): String = when (advice.kind
     "REPS_UP" ->
         "zakres ${item.repsFrom}-${item.repsTo} na ${item.repsFrom}-${advice.repsTo}"
 
-    "SET_UP" ->
+    "SET_UP", "SET_DOWN" ->
         "serie ${item.sets} na ${advice.sets}"
 
     "REPS_GOAL" ->
@@ -220,6 +221,10 @@ fun adviceText(item: PlanItem, advice: StoredAdvice): String = when (advice.kind
 /** Propozycja, która niczego w planie nie zmienia - tylko mówi, co dalej. */
 fun isInfoOnly(advice: StoredAdvice): Boolean =
     advice.kind == "REPS_GOAL" || advice.kind == "HOLD"
+
+/** Krok w tył - zejście z ciężaru albo seria mniej. Inny kolor, żeby nie przejść obok. */
+fun isStepBack(advice: StoredAdvice): Boolean =
+    advice.kind == "WEIGHT_DOWN" || advice.kind == "SET_DOWN"
 
 private fun fmtKg(v: Double): String =
     if (kotlin.math.abs(v - Math.round(v)) < 0.01) Math.round(v).toString()

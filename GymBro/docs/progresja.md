@@ -354,7 +354,7 @@ Rozstrzygają powtórzenia, bo to one mówią, czy coś się poprawia:
 |---|---|---|---|
 | 0 | szczyt zakresu | wyczerpałeś zakres na tym ciężarze | **podnieś, najmniejszy próg** |
 | 0 | poniżej szczytu, rosną | poprawiasz się wewnątrz zakresu | zostaw, pracuj dalej |
-| 0 | poniżej szczytu, stoją 3 sesje | dajesz maksimum i nic z tego | zastój - zostaw albo zejdź |
+| dowolny | poniżej szczytu, stoją 4 tygodnie | zastój | zależy od fazy - krok 6 |
 | 1-2 | szczyt zakresu | podręcznikowa podwójna progresja | podnieś wg kroku 3 |
 | 3+ | dowolne | ciężar za lekki | podnieś, większy skok |
 
@@ -472,15 +472,75 @@ daje efekt mały (ES 0.18). Dla masy jest odwrotnie - tam objętość działa
 mocno. Jeśli kiedyś oznaczymy ćwiczenia jako siłowe albo masowe, ta gałąź
 powinna się różnić.
 
-### Krok 6: zastój i zejście
+### Krok 6: zastój i spadek (zmiana z 6.12.2026)
 
-- **3 sesje** na tym samym ciężarze bez dobicia `repsTo` → propozycja:
-  zostaw albo zejdź o ~10%.
-- `minR < repsFrom` przez **2 sesje** → ciężar za duży, propozycja zejścia
-  na najbliższy próg, przy którym dolna granica jest realna.
-- `minRIR = 0` przez **3 sesje** z rzędu **przy stojących powtórzeniach** →
-  dajesz maksimum i nic z tego nie wynika, propozycja zejścia o jeden próg.
-  Przy rosnących powtórzeniach to nie jest zastój, tylko postęp.
+**To praktyka trenera, nie wynik badań** - reguły z wywiadów z Arkadiuszem
+Czerwem (kanał Pawła Albrechta i odcinek 3LvK1ioFKKw). Żadne z przeczytanych
+w rozdziale 1 źródeł nie podaje reguły zastoju, więc zastąpiły one
+poprzednie konwencje, nie literaturę.
+
+Dotąd zastój liczył się w sesjach (3, na redukcji 6) i zawsze kończył się
+propozycją zejścia z ciężaru o ~10%. Dwie rzeczy były w tym złe. Trzy sesje
+to tydzień przy ćwiczeniu robionym trzy razy w tygodniu i trzy tygodnie przy
+robionym raz. A na masie zejście z ciężaru to odpowiedź na odwrót: wyniki
+stoją, bo bodźca jest za mało, a zejście go jeszcze zmniejsza.
+
+**Wynik sesji** to jedna liczba: szacowany ciężar maksymalny (Epley) ze
+średniej serii na ciężarze roboczym. Zapas dolicza się do powtórzeń tylko
+wtedy, gdy podano go we wszystkich porównywanych sesjach i nie jest
+bezużyteczny (patrz niżej). Ćwiczenie bez ciężaru porównuje same
+powtórzenia.
+
+**Wyniki stoją**: od **4 tygodni** żadna sesja nie pobiła najlepszej
+z czterech tygodni przed nimi - ani ciężarem, ani wynikiem. W okresie muszą
+być co najmniej 3 sesje, inaczej to rzadki trening, nie zastój. Postępem jest
+każde powtórzenie więcej, każdy większy ciężar i - przy wiarygodnym zapasie -
+lżej pójście tego samego.
+
+**Wyniki spadają**: dwie ostatnie sesje są o co najmniej **2,5%** słabsze od
+najlepszej z czterech tygodni przed nimi (mniej więcej powtórzenie mniej
+w każdej serii przy dziesięciu), na tym samym albo lżejszym ciężarze. Dwie,
+bo jeden słaby dzień to niewyspanie. Ciężar, bo po podbiciu powtórzeń jest
+mniej z definicji, a Epley tego nie wyrównuje: 12 na 80 kg i 9 na 81,4 kg
+wychodziło jako pięć procent spadku.
+
+| faza | wyniki stoją | wyniki spadają |
+|---|---|---|
+| **masa** | +1 seria (zawsze jedna naraz) | -1 seria na jeden-dwa treningi |
+| **utrzymanie** | jak masa | jak masa |
+| **redukcja** | sukces - komunikat, bez zmiany planu | -1 seria, ciężar zostaje |
+
+Wyjątki od tabeli:
+
+- **Cztery tygodnie poniżej dołu zakresu** (`minR < repsFrom`) to za duży
+  ciężar, nie brak bodźca - w każdej fazie zejście o ~10%, odznaczone.
+- **Cel siłowy** albo komplet serii (`MAX_SETS`) - serii nie dokładamy
+  (krok 5), zastój daje zejście o ~10%, jak dotąd.
+- **Dwie serie** - mniej nie schodzimy, bo przy jednej doradca milczy
+  (krok 0). Spadek daje wtedy zejście z ciężaru.
+- **Masa, wyniki stoją, a waga wiarygodnie nie rośnie** - zamiast serii
+  komunikat „dołóż około 250 kcal dziennie". Czerw: na masie zastój przy
+  stojącej wadze to za mała nadwyżka. Tylko przy ważeniu, które przechodzi
+  progi z `kalorie.md`, rozdział 3 (okno 8 tygodni, co najmniej 4 dni
+  z ważeniem, rozpiętość 4 tygodnie, podłoga odchylenia 0,6 kg), tempo
+  poniżej **0,1% masy na tydzień** przy niepewności nachylenia nie większej
+  niż **0,25%** (`WeightTrend.notGaining`). Kto się nie waży albo waży
+  rzadko, dostaje serię - brak danych to zachowanie domyślne.
+
+**Powrót serii** po spadku nie wymaga zapisu w bazie - widać go w historii:
+ostatnie jeden albo dwa treningi mają serię mniej niż te przed nimi, a te
+przed nimi spadały. Seria wraca, gdy wynik jest lepszy niż w ostatnim słabym
+treningu, a na masie i przy utrzymaniu najpóźniej po dwóch treningach. Po
+jednym treningu bez odbicia karta mówi „zostań jeszcze jeden trening",
+zamiast odejmować kolejną. Na redukcji seria wraca tylko po odbiciu; bez
+niego działa dalej reguła spadku. Serie zmniejszone ręcznie w edytorze nie
+wracają same, bo przed nimi nie było spadku.
+
+Propozycje w tył (zejście, seria mniej) przychodzą odznaczone, dołożenie
+i powrót serii - zaznaczone.
+
+*Liczby 4 tygodnie i +1 seria są od trenera; 3 sesje w okresie, 2,5%, 0,1%,
+0,25% i 250 kcal to konwencje tego dokumentu.*
 
 ### Zapas, któremu nie można wierzyć
 
@@ -509,8 +569,10 @@ zapasie kosztuje siłę przez utratę objętości.
 | 4×20, RIR 0 | **80 → 88 kg** (+10%, limit) | ciężar grubo za lekki mimo upadku |
 | 4×10, RIR 3 | **80 → 84 kg** | zapas ważniejszy niż zakres |
 | 4×10, RIR 1 | **bez zmian** | wyrabiaj zakres |
-| 4×7, RIR 0, drugi raz | **80 → 72 kg** | za ciężko |
-| 4×10, RIR 0, trzeci raz z rzędu, bez poprawy | **80 → 72 kg** | maksimum wysiłku, zero postępu |
+| 4×7 przez cztery tygodnie | **80 → 72 kg** | za ciężko - poniżej dołu zakresu w każdej fazie |
+| 4×10 przez cztery tygodnie, masa albo utrzymanie | **dodaj serię: 4 → 5** | za mało bodźca |
+| 4×10 przez cztery tygodnie, redukcja | **bez zmian** | utrzymanie wyniku to sukces |
+| 4×10, potem dwa razy 4×8 | **seria mniej: 4 → 3** | wyniki spadają; na masie wraca po jednym-dwóch treningach |
 | 4×10, potem 4×11, potem 4×12, RIR 0 | **podnieś przy 12** | powtórzenia rosły - to był postęp, nie zastój |
 
 **Uginanie hantli, plan 3×8-12 @ 16.8 kg, para hantli (9%)**
@@ -571,9 +633,9 @@ Ta oś **nie zmienia tego, co podnosić**. Zmienia to, jak czytać brak postępu
 
 | ustawienie | co zmienia |
 |---|---|
-| **Redukcja** | utrzymanie ciężaru to sukces, nie zastój. Regułę zastoju luzujemy z 3 sesji do 6. Nie proponujemy zejścia z ciężaru tylko dlatego, że stoisz. Nie dokładamy serii - w deficycie regeneracja jest ograniczona. Komunikat brzmi „utrzymałeś 80 kg na redukcji", nie „zastój" |
-| **Utrzymanie** | zachowanie domyślne |
-| **Budowa** | progresja agresywniejsza; objętość może rosnąć do górnej granicy 12-20 serii tygodniowo |
+| **Redukcja** | utrzymanie wyniku przez 4 tygodnie to sukces, nie zastój - komunikat „na redukcji utrzymujesz 80 kg", bez zmiany planu. Nie dokładamy serii - w deficycie regeneracja jest ograniczona. Przy spadku wyników odejmujemy serię, nie ciężar (krok 6) |
+| **Utrzymanie** | jak masa (krok 6) |
+| **Budowa** | 4 tygodnie bez poprawy → +1 seria, spadek → seria mniej na jeden-dwa treningi (krok 6) |
 
 **Uczciwie: na tę oś nie mam źródeł.** Żadna z przeczytanych prac nie badała
 progresji w deficycie energetycznym. To rozsądne wnioskowanie z tego, że
@@ -733,6 +795,9 @@ Zaimplementowane:
   utrzymać, przybrać) w zakładce Kalorie, bo z niej liczy się cel kalorii.
 - **Wyciszanie w edytorze planu** - wybór trybu „Progresja": pełna, bez
   ciężaru, bez powtórzeń, wyłączona (rozdział 8).
+- **Zastój i spadek według fazy** (6.12.2026, krok 6) - okno czterech
+  tygodni, seria w górę albo w dół zamiast zawsze zejścia z ciężaru,
+  propozycja `SET_DOWN` i jej powrót, sygnał z wagi na masie.
 
 Niezrobione:
 

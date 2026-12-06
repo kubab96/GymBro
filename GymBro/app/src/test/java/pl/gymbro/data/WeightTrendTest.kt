@@ -93,4 +93,42 @@ class WeightTrendTest {
         assertNull(WeightTrend.weeklyRate(listOf(0L to 80.0, day to 81.0, 2 * day to 80.5)))
         assertNull(WeightTrend.weeklyRate(emptyList()))
     }
+
+    // ---- Masa nie rośnie - sygnał dla doradcy progresji na masie ---------
+
+    private val teraz = 400 * day
+
+    /** Ważenie raz w tygodniu, ostatnie dziś. */
+    private fun coTydzien(vararg kg: Double) =
+        kg.mapIndexed { i, w -> teraz - (kg.size - 1 - i) * 7 * day to w }
+
+    @Test
+    fun `masa stojaca przy wazeniu co tydzien nie rosnie`() {
+        assertTrue(WeightTrend.notGaining(coTydzien(85.0, 85.3, 84.8, 85.1, 85.2, 84.9, 85.0, 85.1), teraz))
+    }
+
+    @Test
+    fun `masa rosnaca w tempie masy rosnie`() {
+        assertTrue(!WeightTrend.notGaining(coTydzien(85.0, 85.3, 85.6, 85.9, 86.2, 86.5, 86.8, 87.1), teraz))
+    }
+
+    @Test
+    fun `za malo wazen to brak sygnalu, nie zastoj masy`() {
+        assertTrue(!WeightTrend.notGaining(coTydzien(85.0, 85.0, 85.0), teraz))
+        assertTrue(!WeightTrend.notGaining(emptyList(), teraz))
+    }
+
+    @Test
+    fun `stare wazenia nic nie mowia o dzisiaj`() {
+        val dawno = coTydzien(85.0, 85.0, 85.0, 85.0, 85.0, 85.0).map { (t, w) -> t - 90 * day to w }
+        assertTrue(!WeightTrend.notGaining(dawno, teraz))
+    }
+
+    @Test
+    fun `kilka odczytow jednego dnia to jedno wazenie`() {
+        // Trzy dni z ważeniem, ostatni z pięcioma odczytami - nadal za mało.
+        val odczyty = coTydzien(85.0, 85.0, 85.0).toMutableList()
+        repeat(4) { odczyty += teraz + it * 1000L to 85.0 }
+        assertTrue(!WeightTrend.notGaining(odczyty, teraz + 5000L))
+    }
 }
