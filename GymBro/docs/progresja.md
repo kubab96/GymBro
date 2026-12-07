@@ -471,7 +471,7 @@ Dolny punkt odniesienia: **około 10 serii tygodniowo na partię**.
 nie wynik badania* - zgodna z dolną granicą zakresu Baz-Valle, ale stamtąd
 nie pochodzi. Wcześniej aplikacja mówiła „za mało" poniżej 6, bez opisanego
 źródła. Z 10 i 20 korzysta licznik serii na partię w Progresie i przy
-edycji planu (`specs/licznik-serii/spec.md`, `data/VolumeLandmarks.kt`).
+edycji planu (`.ai/specs/SPEC-001-2026-12-06-licznik-serii.md`, `data/VolumeLandmarks.kt`).
 
 Szczera uwaga: **dla samej siły dokładanie serii ma słabe uzasadnienie.**
 Schoenfeld 2018 nie znalazł różnicy w sile między 1, 3 a 5 seriami, a Ralston

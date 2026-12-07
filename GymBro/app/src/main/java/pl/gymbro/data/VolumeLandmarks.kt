@@ -22,7 +22,7 @@ object VolumeLandmarks {
      * `docs/progresja.md`, krok 5. Wcześniej „za mało" zaczynało się od 6,
      * bez opisanego źródła, a licznik w planie ostrzega od 10: Progres
      * mówił „w zakresie" o partii, przy której edytor właśnie ostrzegał.
-     * Ten plik jest jedynym miejscem tych liczb (`specs/licznik-serii`, W10).
+     * Ten plik jest jedynym miejscem tych liczb (`.ai/specs/SPEC-001-2026-12-06-licznik-serii.md`, W10).
      */
     const val PRODUCTIVE_FROM = 10
     const val PRODUCTIVE_TO = 20

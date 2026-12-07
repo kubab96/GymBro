@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Progi tygodniowej objętości na partię - `specs/licznik-serii/spec.md`, W10 i W16.
+ * Progi tygodniowej objętości na partię - `.ai/specs/SPEC-001-2026-12-06-licznik-serii.md`, W10 i W16.
  *
  * Te same progi czyta Progres i licznik w planie. Dolny stał kiedyś na 6
  * bez opisanego źródła, a plan miał ostrzegać od 10 - Progres mówił

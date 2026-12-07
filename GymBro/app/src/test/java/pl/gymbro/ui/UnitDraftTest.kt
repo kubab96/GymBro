@@ -98,7 +98,7 @@ class UnitDraftTest {
     }
 
     /**
-     * `specs/licznik-serii`, W6: licznik serii w edytorze liczy się ze szkicu.
+     * `.ai/specs/SPEC-001-2026-12-06-licznik-serii.md`, W6: licznik serii w edytorze liczy się ze szkicu.
      * Bez partii dodane ćwiczenie liczyłoby się dopiero po zapisie.
      */
     @Test

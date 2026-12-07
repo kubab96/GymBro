@@ -6,7 +6,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * Serie tygodniowo na partię w planie - `specs/licznik-serii/spec.md`.
+ * Serie tygodniowo na partię w planie - `.ai/specs/SPEC-001-2026-12-06-licznik-serii.md`.
  *
  * Progres liczy serie po fakcie, z historii. Tu liczymy je z planu, zanim
  * ktokolwiek zrobi trening: z jednostki A wylatuje wiosłowanie i od razu

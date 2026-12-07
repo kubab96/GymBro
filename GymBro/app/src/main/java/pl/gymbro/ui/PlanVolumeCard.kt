@@ -29,7 +29,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Serie tygodniowo na partię w planie - `specs/licznik-serii/spec.md`.
+ * Serie tygodniowo na partię w planie - `.ai/specs/SPEC-001-2026-12-06-licznik-serii.md`.
  *
  * Jedna karta dla edytora jednostki (z ostrzeżeniami o skutku zmiany)
  * i dla listy jednostek (bez nich, W18). Wiersze to ten sam [MuscleRow]

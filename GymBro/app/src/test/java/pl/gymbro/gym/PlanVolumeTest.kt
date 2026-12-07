@@ -8,7 +8,7 @@ import org.junit.Test
 import pl.gymbro.data.PlanItem
 
 /**
- * Licznik serii na partię w planie - `specs/licznik-serii/spec.md`.
+ * Licznik serii na partię w planie - `.ai/specs/SPEC-001-2026-12-06-licznik-serii.md`.
  * Numery wymagań przy testach.
  */
 class PlanVolumeTest {
