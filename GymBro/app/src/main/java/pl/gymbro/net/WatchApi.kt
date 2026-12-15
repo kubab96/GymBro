@@ -18,6 +18,7 @@ import pl.gymbro.gym.ProgressionReview
 import pl.gymbro.gym.PlateCalculator
 import pl.gymbro.gym.StaleSession
 import pl.gymbro.gym.StepLadder
+import pl.gymbro.gym.UnitOrder
 
 /**
  * Odpowiedzi dla pilota na zegarku.
@@ -176,7 +177,9 @@ class WatchApi(context: Context) {
         // ekranie wyboru, a odpowiedz to kilkanascie kilobajtow przez Bluetooth
         // do rozlozenia w watku palca - prawie zawsze taka sama jak poprzednia.
         if (request.method == "GET" && request.path == "/units") {
-            return LocalServer.Response.ok(units(request.param("v")).toString())
+            return LocalServer.Response.ok(
+                units(request.param("v"), zKolejnoscia = request.param("order") == "1").toString()
+            )
         }
         // Tryb 2 to samo potwierdzenie; starszy zegarek zna tylko 1.
         lekki = body.optInt("lite") >= 1
@@ -754,24 +757,9 @@ class WatchApi(context: Context) {
             .put("k1", Math.round(k1 * STRENGTH_FACTOR * 10000) / 10000.0)
     }
 
-    /**
-     * Która jednostka wypada teraz.
-     *
-     * Przy rotacji A/B/C wystarcza najdawniej robiona - ta sama reguła,
-     * którą ekran treningu układa listę na telefonie. Nigdy nierobiona
-     * idzie przed wszystkimi, bo plan zaczyna się od początku.
-     */
-    private fun nextPlanId(): Long? {
-        val program = programRepo.active() ?: return null
-        val plans = planRepo.plansOf(program.id)
-        if (plans.isEmpty()) return null
-        val last = sessionRepo.lastFinishedAll()
-        return plans.minByOrNull { last[it.id] ?: Long.MIN_VALUE }?.id
-    }
-
+    /** Która jednostka wypada teraz - z kolejności planu, jak na ekranie Treningu. */
     private fun nextUnit(): JSONObject {
-        val id = nextPlanId() ?: return JSONObject()
-        val plan = planRepo.planById(id) ?: return JSONObject()
+        val plan = programRepo.active()?.let { programRepo.order(it.id).next?.plan } ?: return JSONObject()
         return JSONObject().put("id", plan.id).put("name", plan.name)
     }
 
@@ -783,8 +771,8 @@ class WatchApi(context: Context) {
      *   wyboru, a pelna odpowiedz to kilkanascie kilobajtow przez Bluetooth,
      *   rozkladanych potem w watku, ktory obsluguje palec.
      */
-    private fun units(znana: String?): JSONObject {
-        val out = unitsJson()
+    private fun units(znana: String?, zKolejnoscia: Boolean): JSONObject {
+        val out = unitsJson(zKolejnoscia)
         val wersja = skrot(out.toString())
         if (znana != null && znana == wersja) {
             return JSONObject().put("same", true).put("v", wersja)
@@ -799,12 +787,20 @@ class WatchApi(context: Context) {
             .take(8)
             .joinToString("") { "%02x".format(it) }
 
-    private fun unitsJson(): JSONObject {
+    /**
+     * @param zKolejnoscia zegarek zna kolejnosc treningow i liczy miejsce sam.
+     *   Starszej paczce nie podajemy niczego, z czego liczylaby stara regula
+     *   (najdawniej robiona) - bierze wtedy `next`, czyli wybor telefonu.
+     */
+    private fun unitsJson(zKolejnoscia: Boolean): JSONObject {
         val program = programRepo.active()
-        val plans = program?.let { planRepo.plansOf(it.id) }.orEmpty()
+        val order = program?.let { programRepo.order(it.id) }
+        // Od nastepnej, kazda raz, razem z jednostkami z innych planow.
+        val poNumerze = order?.slots.orEmpty().associate { it.plan.id to it.plan }
+        val plans = order?.let { UnitOrder.distinctFrom(it.unitIds, it.place.next) }.orEmpty()
+            .mapNotNull { poNumerze[it] }
         val counts = sessionRepo.itemCounts()
-        val last = sessionRepo.lastFinishedAll()
-        val next = nextPlanId()
+        val next = order?.next?.plan?.id
         val array = JSONArray()
         val teraz = System.currentTimeMillis()
         val inventory = gymRepo.inventory()
@@ -820,14 +816,20 @@ class WatchApi(context: Context) {
                     .put("name", it.name)
                     .put("exercises", counts[it.id] ?: 0)
                     .put("next", it.id == next)
-                    // Kiedy jednostka byla ostatnio robiona - z tego zegarek
-                    // sam wyznacza nastepna po zakonczeniu treningu, ta sama
-                    // regula co [nextPlanId], takze bez lacznosci.
-                    .put("lastDone", last[it.id] ?: 0L)
                     .put("plan", exercisesJson(states))
             )
         }
-        return JSONObject()
+        val out = JSONObject()
+        if (zKolejnoscia && order != null) {
+            // Z tego zegarek sam wyznacza nastepna po zakonczeniu treningu,
+            // ta sama regula co [UnitOrder.place], takze bez lacznosci.
+            out.put("order", JSONArray(order.unitIds))
+                .put("pos", order.place.next)
+                .put("orderFrom", order.from)
+                // Ostatnie wystarcza: starszych zegarek i tak juz nie dolicza.
+                .put("counted", JSONArray(order.counted.takeLast(POLICZONE_MAX)))
+        }
+        return out
             .put("program", program?.name ?: "")
             // Wspolczynniki spalania i progi tetna jada takze tutaj, nie tylko
             // ze stanem trwajacego treningu. Zegarek pyta o jednostki za kazdym
@@ -975,6 +977,9 @@ class WatchApi(context: Context) {
 
         /** Ile ostatnich znacznikow polecen pamietamy. */
         const val SEEN_MAX = 200
+
+        /** Ile ostatnich policzonych treningow dostaje zegarek. */
+        const val POLICZONE_MAX = 30
 
         /** Najdluzszy slad z zegarka, w znakach. */
         const val SLAD_MAX = 500

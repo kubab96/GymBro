@@ -54,6 +54,19 @@ class UnitDraftTest {
     }
 
     @Test
+    fun `przesuniecie o kilka miejsc zachowuje reszte`() {
+        val d = draft(item(1), item(2), item(3), item(4))
+        d.moveTo(3, 0)
+        assertEquals(listOf(4L, 1L, 2L, 3L), d.items.map { it.id })
+        assertTrue(d.dirty)
+        d.moveTo(0, 2)
+        assertEquals(listOf(1L, 2L, 4L, 3L), d.items.map { it.id })
+        // Poza listą - nic się nie dzieje.
+        d.moveTo(1, 7)
+        assertEquals(listOf(1L, 2L, 4L, 3L), d.items.map { it.id })
+    }
+
+    @Test
     fun `zastosowana propozycja zmienia ciezar i gasnie w szkicu`() {
         val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)))
         assertEquals(1, d.pendingAdvice)

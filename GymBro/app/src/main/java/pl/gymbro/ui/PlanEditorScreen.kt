@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.GymRepository
 import pl.gymbro.data.Inventory
+import pl.gymbro.data.OrderState
 import pl.gymbro.data.Plan
 import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.ProfileRepository
@@ -101,9 +102,13 @@ fun PlanEditorScreen() {
     // Przejście, które czeka na odpowiedź „zapisać czy nie".
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    /** Wyjście z jednostki: od razu, chyba że szkic ma niezapisane zmiany. */
+    // Kolejność treningów otwartego planu i szkic, gdy się ją zmienia.
+    var order by remember { mutableStateOf<OrderState?>(null) }
+    var orderDraft by remember { mutableStateOf<OrderDraft?>(null) }
+
+    /** Wyjście z jednostki albo z kolejności: od razu, chyba że szkic ma niezapisane zmiany. */
     fun requestLeave(proceed: () -> Unit) {
-        if (draft?.dirty == true) leaving = proceed else proceed()
+        if (draft?.dirty == true || orderDraft?.dirty == true) leaving = proceed else proceed()
     }
 
     // Wyjście z zakładki z niezapisaną jednostką pyta tak samo jak Profil.
@@ -111,7 +116,7 @@ fun PlanEditorScreen() {
     val draftNow by rememberUpdatedState(draft)
     DisposableEffect(guard) {
         guard.ask = { proceed ->
-            if (draftNow?.dirty == true) {
+            if (draftNow?.dirty == true || orderDraft?.dirty == true) {
                 leaving = proceed
                 true
             } else false
@@ -120,7 +125,11 @@ fun PlanEditorScreen() {
     }
 
     ScreenBackHandler(enabled = openPlan != null || openProgram != null) {
-        if (openPlan != null) requestLeave { openPlan = null } else openProgram = null
+        when {
+            openPlan != null -> requestLeave { openPlan = null }
+            orderDraft != null -> requestLeave { orderDraft = null }
+            else -> openProgram = null
+        }
     }
     // Naciśnięcie otwartej zakładki wraca na listę planów, a nie zostawia
     // w rozgrzebanej jednostce. Wstecz cofa o jeden poziom, pasek wraca na
@@ -128,6 +137,7 @@ fun PlanEditorScreen() {
     TabReselectHandler {
         requestLeave {
             openPlan = null
+            orderDraft = null
             openProgram = null
             wizardOpen = false
             newUnitOpen = false
@@ -147,6 +157,10 @@ fun PlanEditorScreen() {
 
     var renameProgramDialog by remember { mutableStateOf<Program?>(null) }
     var deleteProgramDialog by remember { mutableStateOf<Program?>(null) }
+    // Jednostki usuwanego planu, które zostaną w innych, z nazwami tamtych.
+    var staying by remember { mutableStateOf<List<Pair<Plan, List<String>>>>(emptyList()) }
+    // Plany, w których kolejności stoi jednostka - do pytania przy usuwaniu.
+    var usedIn by remember { mutableStateOf<Map<Long, List<String>>>(emptyMap()) }
     var renamePlanDialog by remember { mutableStateOf<Plan?>(null) }
 
     // Po każdej zmianie w planie idzie Refresh.bump(): zakładki żyją w tle
@@ -164,9 +178,11 @@ fun PlanEditorScreen() {
         val p = openProgram ?: return
         plans = withContext(Dispatchers.IO) { planRepo.plansOf(p.id) }
         adviceByPlan = withContext(Dispatchers.IO) { planRepo.adviceCountByPlan() }
+        usedIn = withContext(Dispatchers.IO) { plans.associate { it.id to programRepo.programsUsing(it.id) } }
+        order = withContext(Dispatchers.IO) { programRepo.order(p.id) }
         volume = withContext(Dispatchers.IO) {
             val input = loadPlanVolume(context, p.id)
-            PlanVolume.weeklySets(input.units.values.toList(), input.freq) to input.freq
+            input.weekly() to input.freq
         }
     }
 
@@ -183,13 +199,26 @@ fun PlanEditorScreen() {
         val plan = wszystkie.firstOrNull { it.id == planId } ?: return@LaunchedEffect
         wizardOpen = false
         newUnitOpen = false
+        orderDraft = null
         openProgram = programs.map { it.program }.firstOrNull { it.id == plan.programId }
         openPlan = plan
         highlight = itemId
     }
 
-    /** Zapis szkicu jednostki; [then] po zapisie, np. wyjście z ekranu. */
+    /** Zapis kolejności i powrót do planu - na tamtym ekranie nie ma już nic do zrobienia. */
+    fun saveOrder(d: OrderDraft, then: () -> Unit = {}) {
+        scope.launch {
+            withContext(Dispatchers.IO) { programRepo.saveOrder(d.program.id, d.slots) }
+            reloadPlans()
+            orderDraft = null
+            Refresh.bump()
+            then()
+        }
+    }
+
+    /** Zapis otwartego szkicu; [then] po zapisie, np. wyjście z ekranu. */
     fun saveDraft(then: () -> Unit = {}) {
+        orderDraft?.let { return saveOrder(it, then) }
         val d = draft ?: return then()
         scope.launch {
             val (items, plan) = withContext(Dispatchers.IO) {
@@ -227,9 +256,15 @@ fun PlanEditorScreen() {
         // Szkic gotowego planu kasuje się w tle, gdy kreator znika bez
         // wyboru (np. przy przełączeniu zakładki) - lista ma go nie widzieć.
         reloadPrograms()
+        // Trening skończony na zegarku przesuwa następną w kolejności.
+        reloadPlans()
     }
 
-    LaunchedEffect(openProgram?.id, openPlan?.id, newUnitOpen) { reloadPlans() }
+    LaunchedEffect(openProgram?.id, openPlan?.id, newUnitOpen) {
+        // Kolejność poprzednio otwartego planu nie ma mignąć w następnym.
+        if (openProgram == null) order = null
+        reloadPlans()
+    }
 
     val inv = inventory
 
@@ -272,7 +307,12 @@ fun PlanEditorScreen() {
                     }
                 },
                 onRename = { renameProgramDialog = it },
-                onDelete = { deleteProgramDialog = it },
+                onDelete = { p ->
+                    scope.launch {
+                        staying = withContext(Dispatchers.IO) { programRepo.borrowedFrom(p.id) }
+                        deleteProgramDialog = p
+                    }
+                },
                 onNew = { wizardOpen = true }
             )
 
@@ -287,8 +327,26 @@ fun PlanEditorScreen() {
                 onDone = { newUnitOpen = false; scope.launch { reloadPrograms() } }
             )
 
+            plan == null && orderDraft != null -> orderDraft?.let { d ->
+                OrderEditorScreen(
+                    draft = d,
+                    onBack = { requestLeave { orderDraft = null } },
+                    onSave = { saveOrder(d) }
+                )
+            }
+
             plan == null -> UnitList(
                 program = program,
+                order = order,
+                usedIn = usedIn,
+                onSetNext = { position ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) { programRepo.setNext(program.id, position) }
+                        reloadPlans()
+                        Refresh.bump()
+                    }
+                },
+                onEditOrder = { order?.let { orderDraft = OrderDraft(program, it.slots, it.next) } },
                 onBack = { openProgram = null },
                 plans = plans,
                 adviceByPlan = adviceByPlan,
@@ -298,7 +356,7 @@ fun PlanEditorScreen() {
                 onRename = { renamePlanDialog = it },
                 onDelete = { p ->
                     scope.launch {
-                        withContext(Dispatchers.IO) { planRepo.deletePlan(p.id) }
+                        withContext(Dispatchers.IO) { programRepo.deleteUnit(p.id) }
                         reloadPlans()
                         reloadPrograms()
                         Refresh.bump()
@@ -309,12 +367,15 @@ fun PlanEditorScreen() {
 
             draft != null -> UnitEditorScreen(
                 draft = draft,
+                programId = program.id,
                 profile = profile,
                 inventory = inv,
                 highlight = highlight,
                 header = {
                     UnitEditorHeader(
-                        programName = program.name,
+                        programName = program.name + programs
+                            .firstOrNull { it.program.id == plan.programId && it.program.id != program.id }
+                            ?.let { " · z planu ${it.program.name}" }.orEmpty(),
                         draft = draft,
                         onBack = { requestLeave { openPlan = null } },
                         onRename = { renamePlanDialog = plan },
@@ -337,6 +398,7 @@ fun PlanEditorScreen() {
                 // Szkic wraca do stanu z bazy. Zostawiony wyglądałby po
                 // powrocie jak zapisany.
                 draft?.discard()
+                orderDraft = null
                 proceed()
             }
         )
@@ -365,16 +427,27 @@ fun PlanEditorScreen() {
     // więc wymaga potwierdzenia z podaną liczbą - inaczej łatwo stracić
     // kilkanaście godzin układania planu jednym dotknięciem.
     deleteProgramDialog?.let { p ->
-        val count = programs.firstOrNull { it.program.id == p.id }?.planCount ?: 0
+        val count = (programs.firstOrNull { it.program.id == p.id }?.planCount ?: 0) - staying.size
+        val zostaje = staying.joinToString(" ") { (unit, gdzie) ->
+            "${unit.name} zostanie w ${if (gdzie.size == 1) "planie" else "planach"} ${gdzie.joinToString(", ")}."
+        }
         AlertDialog(
             onDismissRequest = { deleteProgramDialog = null },
             title = { Text("Usunąć plan?") },
             text = {
                 Text(
-                    if (count == 0) "Plan ${p.name} nie ma jednostek."
-                    else "Razem z planem ${p.name} zniknie " +
-                        plural(count, "jednostka", "jednostki", "jednostek") +
-                        " wraz z przypisanymi ćwiczeniami. Tego nie da się cofnąć."
+                    listOf(
+                        when {
+                            count > 0 -> "Razem z planem ${p.name} usuniesz " +
+                                plural(count, "jednostkę", "jednostki", "jednostek") +
+                                " wraz z przypisanymi ćwiczeniami. Tego nie da się cofnąć."
+                            staying.isEmpty() -> "Plan ${p.name} nie ma jednostek."
+                            // Wszystkie jednostki zostają gdzie indziej - znika sam
+                            // plan, ale pytanie i tak ma powiedzieć który.
+                            else -> "Plan ${p.name} zniknie."
+                        },
+                        zostaje
+                    ).filter { it.isNotEmpty() }.joinToString(" ")
                 )
             },
             confirmButton = {
@@ -422,6 +495,10 @@ fun PlanEditorScreen() {
 @Composable
 private fun UnitList(
     program: Program,
+    order: OrderState?,
+    usedIn: Map<Long, List<String>>,
+    onSetNext: (Int) -> Unit,
+    onEditOrder: () -> Unit,
     onBack: () -> Unit,
     plans: List<Plan>,
     adviceByPlan: Map<Long, Int>,
@@ -444,7 +521,7 @@ private fun UnitList(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Jednostki treningowe" + if (program.isActive) " · plan aktywny" else "",
+                    if (program.isActive) "Plan aktywny" else "Plan treningowy",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -480,9 +557,22 @@ private fun UnitList(
         }
 
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            // Nagłówek stoi od razu, jeszcze przed wczytaniem kolejności. Lista
+            // trzyma się pierwszego wiersza, więc dołożony później nad
+            // jednostkami zostawał schowany powyżej ekranu.
+            if (order?.slots?.isNotEmpty() ?: plans.isNotEmpty()) {
+                item(key = "kolejnosc") {
+                    Column {
+                        GroupLabel("Kolejność treningów")
+                        if (order != null) OrderCard(order, onSetNext, onOpen, onEditOrder)
+                    }
+                }
+            }
+            if (plans.isNotEmpty()) item(key = "jednostki") { GroupLabel("Jednostki") }
             items(plans, key = { it.id }) { p ->
                 UnitListCard(
                     plan = p,
+                    usedIn = usedIn[p.id].orEmpty(),
                     pending = adviceByPlan[p.id] ?: 0,
                     onOpen = { onOpen(p) },
                     onRename = { onRename(p) },
@@ -514,6 +604,7 @@ private fun UnitList(
 @Composable
 private fun UnitListCard(
     plan: Plan,
+    usedIn: List<String>,
     pending: Int,
     onOpen: () -> Unit,
     onRename: () -> Unit,
@@ -566,7 +657,16 @@ private fun UnitListCard(
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Usunąć jednostkę ${plan.name}?") },
-            text = { Text("Zniknie razem z ćwiczeniami. Zapisane treningi zostają w historii.") },
+            text = {
+                Text(
+                    when (usedIn.size) {
+                        0 -> "Zniknie razem z ćwiczeniami."
+                        1 -> "Zniknie razem z ćwiczeniami i z kolejności planu ${usedIn[0]}."
+                        else -> "Zniknie razem z ćwiczeniami i z kolejności planów: " +
+                            usedIn.joinToString(", ") + "."
+                    } + " Zapisane treningi zostają w historii."
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { confirm = false; onDelete() }) {
                     Text("Usuń", color = MaterialTheme.colorScheme.error)

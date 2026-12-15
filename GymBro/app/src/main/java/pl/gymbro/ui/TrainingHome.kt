@@ -56,9 +56,11 @@ import kotlinx.coroutines.launch
 import pl.gymbro.gym.PhoneActivity
 import pl.gymbro.data.Activity
 import pl.gymbro.data.ExternalSession
+import pl.gymbro.data.OrderState
 import pl.gymbro.data.Plan
 import pl.gymbro.data.Program
 import pl.gymbro.gym.ProgressStats
+import pl.gymbro.gym.UnitOrder
 import pl.gymbro.gym.Timeline
 import pl.gymbro.ui.theme.ButtonShape
 import java.text.SimpleDateFormat
@@ -73,8 +75,35 @@ internal data class PlanOption(
     val lastDoneAt: Long?,
     /** Nazwy ćwiczeń, w kolejności - tylko dla jednostek planu aktywnego. */
     val exercises: List<String> = emptyList(),
-    val sets: Int = 0
+    val sets: Int = 0,
+    /** Nazwa planu, z którego jednostka jest pożyczona do kolejności aktywnego. */
+    val fromProgram: String? = null
 )
+
+/**
+ * Jednostki planu aktywnego w kolejności z [UnitOrder]: następna, kilka
+ * kolejnych (z powtórkami) i reszta, każda raz - także te, których nikt
+ * nie postawił w kolejności.
+ */
+internal data class HomeUnits(
+    val next: PlanOption? = null,
+    val then: List<PlanOption> = emptyList(),
+    val rest: List<PlanOption> = emptyList()
+) {
+    val isEmpty: Boolean get() = next == null && rest.isEmpty()
+
+    companion object {
+        /** Ile treningów po następnym - to tydzień, dalej nikt nie planuje. */
+        private const val THEN = 3
+
+        fun of(order: OrderState, options: Map<Long, PlanOption>): HomeUnits {
+            val next = order.next?.plan?.id?.let { options[it] }
+            val then = UnitOrder.after(order.unitIds, order.place.next, THEN).mapNotNull { options[it] }
+            val shown = (listOfNotNull(next) + then).map { it.plan.id }.toSet()
+            return HomeUnits(next, then, options.values.filter { it.plan.id !in shown })
+        }
+    }
+}
 
 /** Plan z jednostkami - do sekcji „Z innych planów" na ekranie Treningu. */
 internal data class ProgramUnits(val program: Program, val units: List<PlanOption>)
@@ -92,7 +121,7 @@ internal val TRAINING_PAGES = listOf("Trening", "Progres", "Historia")
 internal fun TrainingHome(
     pager: PagerState,
     program: Program?,
-    options: List<PlanOption>,
+    units: HomeUnits,
     activities: List<Activity>,
     otherPrograms: List<ProgramUnits>,
     onStart: (Plan) -> Unit,
@@ -128,7 +157,7 @@ internal fun TrainingHome(
             pageSpacing = 14.dp
         ) { page ->
             when (page) {
-                0 -> TrainingPage(program, options, otherPrograms, activities, onStart, onOtherPlans, onPrepare, onOpen)
+                0 -> TrainingPage(program, units, otherPrograms, activities, onStart, onOtherPlans, onPrepare, onOpen)
                 1 -> ProgresPage(activities, onExercise)
                 else -> HistoryPage(activities, onOpen)
             }
@@ -141,7 +170,7 @@ internal fun TrainingHome(
 @Composable
 private fun TrainingPage(
     program: Program?,
-    options: List<PlanOption>,
+    units: HomeUnits,
     otherPrograms: List<ProgramUnits>,
     activities: List<Activity>,
     onStart: (Plan) -> Unit,
@@ -150,29 +179,31 @@ private fun TrainingPage(
     onOpen: (Activity) -> Unit
 ) {
     var confirming by remember { mutableStateOf<PlanOption?>(null) }
-    // Przy rotacji A/B/C najdawniej robiona jednostka jest następna
-    // w kolejce. Nigdy nierobiona wyprzedza wszystkie.
-    val suggested = options.minByOrNull { it.lastDoneAt ?: 0L }
+
     val recent = remember(activities) { activities.sortedByDescending { it.at }.take(3) }
     val startActivity = rememberActivityStarter(onPrepare)
 
-    // Wszystko, od czego zaczyna się trening, na jednym ekranie: jednostki
-    // planu w jego kolejności z zaznaczoną następną, kafelki innych
-    // treningów i kafelek z innymi planami. Osobny ekran „Nowy trening"
+    // Wszystko, od czego zaczyna się trening, na jednym ekranie: następna
+    // jednostka i to, co po niej, reszta planu, kafelki innych treningów
+    // i kafelek z innymi planami. Osobny ekran „Nowy trening"
     // za przyciskiem chował bieg i trening siłowy o jeden ekran za daleko.
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         HealthAccessBanner(Modifier.padding(bottom = 4.dp))
 
-        if (suggested == null) {
+        if (units.isEmpty) {
             Spacer(Modifier.height(8.dp))
             EmptyPlanCard(program)
         } else {
-            GroupLabel("Jednostki w planie " + (program?.name ?: ""))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Kolejność z planu, nie od najdawniej robionej - A, B, C
-                // stoją tam, gdzie się ich szuka, a następna jest zaznaczona.
-                options.forEach { o ->
-                    PlanUnitRow(o, next = o.plan.id == suggested.plan.id) { confirming = o }
+            units.next?.let { o ->
+                GroupLabel("Plan " + (program?.name ?: ""))
+                PlanUnitRow(o, next = true) { confirming = o }
+            }
+            listOf("Potem" to units.then, "Pozostałe jednostki" to units.rest).forEach { (label, rows) ->
+                if (rows.isNotEmpty()) {
+                    GroupLabel(label)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rows.forEach { o -> PlanUnitRow(o, next = false) { confirming = o } }
+                    }
                 }
             }
         }
@@ -291,6 +322,7 @@ private fun PlanUnitRow(o: PlanOption, next: Boolean, onClick: () -> Unit) {
                 Text(
                     listOfNotNull(
                         plural(o.exerciseCount, "ćwiczenie", "ćwiczenia", "ćwiczeń"),
+                        o.fromProgram?.let { "z planu $it" },
                         o.sets.takeIf { it > 0 }?.let { plural(it, "seria", "serie", "serii") },
                         lastDoneLabel(o.lastDoneAt)
                     ).joinToString(" · "),

@@ -133,7 +133,7 @@ fun WorkoutScreen() {
     // Dzięki temu powrót do zakładki pokazuje poprzednią zawartość od razu,
     // zamiast migać napisem „Wczytuję…" przy każdym przełączeniu.
     var planOptions by remember {
-        mutableStateOf(Cache.peek<List<PlanOption>>(Cache.PLAN_OPTIONS) ?: emptyList())
+        mutableStateOf(Cache.peek<HomeUnits>(Cache.PLAN_OPTIONS) ?: HomeUnits())
     }
     var activeProgram by remember {
         mutableStateOf(Cache.peek<Program>(Cache.ACTIVE_PROGRAM))
@@ -208,8 +208,8 @@ fun WorkoutScreen() {
     }
 
     /**
-     * Przeładowuje jednostki planu aktywnego i pozostałych planów razem
-     * z datą ostatniego wykonania.
+     * Przeładowuje jednostki planu aktywnego w jego kolejności i pozostałych
+     * planów, razem z datą ostatniego wykonania.
      *
      * Wywoływana także po zakończeniu treningu - bez tego podpowiedź „następna
      * w kolejce" opierałaby się na stanie sprzed sesji i wskazywała jednostkę,
@@ -222,23 +222,34 @@ fun WorkoutScreen() {
             // Dwa zapytania zbiorcze zamiast dwóch na każdą jednostkę.
             val counts = sessionRepo.itemCounts()
             val lastDone = sessionRepo.lastFinishedAll()
-            fun optionsOf(p: Program, details: Boolean) = planRepo.plansOf(p.id).map { plan ->
-                // Ćwiczenia czytamy tylko dla planu aktywnego - karta „następna
-                // w kolejce" je wypisuje, reszta ekranów pokazuje samą liczbę.
+            fun optionOf(plan: Plan, details: Boolean, fromProgram: String? = null): PlanOption {
+                // Ćwiczenia czytamy tylko dla planu aktywnego - jego karty
+                // podają liczbę serii, reszta ekranów samą liczbę ćwiczeń.
                 val items = if (details) planRepo.items(plan.id) else emptyList()
-                PlanOption(
+                return PlanOption(
                     plan = plan,
                     exerciseCount = counts[plan.id] ?: 0,
                     lastDoneAt = lastDone[plan.id],
                     exercises = items.map { it.exerciseName },
-                    sets = items.sumOf { it.sets }
+                    sets = items.sumOf { it.sets },
+                    fromProgram = fromProgram
                 )
             }
             Triple(
                 aktywny,
-                aktywny?.let { optionsOf(it, details = true) } ?: emptyList(),
+                aktywny?.let { p ->
+                    val order = programRepo.order(p.id)
+                    // Jednostki planu i te, które kolejność bierze z innych.
+                    val units = planRepo.plansOf(p.id).map { it to null } +
+                        order.slots.filter { it.fromProgram != null }.map { it.plan to it.fromProgram }
+                    HomeUnits.of(
+                        order,
+                        units.distinctBy { it.first.id }
+                            .associate { (plan, from) -> plan.id to optionOf(plan, details = true, from) }
+                    )
+                } ?: HomeUnits(),
                 wszystkie.filter { !it.isActive }
-                    .map { ProgramUnits(it, optionsOf(it, details = false)) }
+                    .map { p -> ProgramUnits(p, planRepo.plansOf(p.id).map { optionOf(it, details = false) }) }
                     .filter { it.units.isNotEmpty() }
             )
         }
@@ -470,7 +481,7 @@ fun WorkoutScreen() {
             current == null -> TrainingHome(
                 pager = pager,
                 program = activeProgram,
-                options = planOptions,
+                units = planOptions,
                 activities = activities,
                 otherPrograms = otherPrograms,
                 onStart = { plan -> startPlan(plan) },

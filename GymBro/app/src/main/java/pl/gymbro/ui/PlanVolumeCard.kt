@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.PlanRepository
+import pl.gymbro.data.ProgramRepository
 import pl.gymbro.data.SessionRepository
 import pl.gymbro.data.VolumeLandmarks
 import pl.gymbro.gym.PlanVolume
@@ -168,13 +169,25 @@ internal fun MuscleRow(muscle: String, sets: Int, previous: Int, marked: Boolean
  * samego (W18). Jednostka bez planu (sprzed podziału na plany) nie ma
  * sąsiadów - licznik liczy wtedy ją samą.
  */
-internal class PlanVolumeInput(val units: Map<Long, List<PlanItem>>, val freq: PlanVolume.Frequency)
+internal class PlanVolumeInput(
+    val units: Map<Long, List<PlanItem>>,
+    /** Kolejność planu z powtórkami, także z jednostkami z innych planów. */
+    val order: List<Long>,
+    val freq: PlanVolume.Frequency
+) {
+    /** Serie na partię; [replaced] podmienia jednostkę na stan ze szkicu. */
+    fun weekly(replaced: Pair<Long, List<PlanItem>>? = null): Map<String, Int> =
+        PlanVolume.weeklySets(
+            PlanVolume.inOrder(if (replaced == null) units else units + replaced, order), freq
+        )
+}
 
 internal fun loadPlanVolume(context: Context, programId: Long?): PlanVolumeInput {
     val planRepo = PlanRepository(context)
-    val units = programId?.let { id -> planRepo.plansOf(id).associate { it.id to planRepo.items(it.id) } }.orEmpty()
+    val order = programId?.let { ProgramRepository(context).order(it).unitIds }.orEmpty()
+    val units = order.distinct().associateWith { planRepo.items(it) }
     val now = System.currentTimeMillis()
     val starts = SessionRepository(context)
         .strengthSessionStarts(now - PlanVolume.WINDOW_DAYS * 24 * 60 * 60 * 1000L)
-    return PlanVolumeInput(units, PlanVolume.frequency(starts, now))
+    return PlanVolumeInput(units, order, PlanVolume.frequency(starts, now))
 }

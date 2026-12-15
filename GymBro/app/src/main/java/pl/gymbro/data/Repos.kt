@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import pl.gymbro.gym.StaleSession
+import pl.gymbro.gym.UnitOrder
 
 /**
  * Repozytoria - jedyna droga do bazy. Reszta aplikacji nie widzi SQL-a.
@@ -138,6 +139,23 @@ class ExerciseRepository(context: Context) {
 
 // ---- Plany ---------------------------------------------------------------
 
+/**
+ * Kolejność planu razem z miejscem, w którym stoimy.
+ *
+ * [counted] - treningi, które to miejsce już uwzględnia: znacznik z zegarka,
+ * a przy zaczętym na telefonie jego numer. Zegarek dolicza do miejsca własne
+ * zakończenia spoza tej listy.
+ */
+data class OrderState(
+    val slots: List<OrderSlot>,
+    val from: Long,
+    val place: UnitOrder.Place,
+    val counted: List<String>
+) {
+    val unitIds: List<Long> get() = slots.map { it.plan.id }
+    val next: OrderSlot? get() = slots.getOrNull(place.next)
+}
+
 class ProgramRepository(context: Context) {
     private val db = Db.get(context)
 
@@ -169,6 +187,7 @@ class ProgramRepository(context: Context) {
             if (note != null) put("note", note) else putNull("note")
             put("position", count)
             put("is_active", 0)
+            put("order_from", System.currentTimeMillis())
         })
         if (count == 0) setActive(id)
         return id
@@ -203,6 +222,10 @@ class ProgramRepository(context: Context) {
      *
      * Jeśli skasowano aktywny, aktywnym zostaje pierwszy pozostały - inaczej
      * ekran treningu zostałby bez źródła jednostek.
+     *
+     * Jednostka, która stoi w kolejności innego planu, przechodzi do niego
+     * zamiast zniknąć: Push z PPL włączony do FBW dalej się tam robi. Gdy
+     * stoi w kilku, bierze ją aktywny, a potem pierwszy z listy.
      */
     fun delete(id: Long): Int {
         val wasActive = active()?.id == id
@@ -210,6 +233,20 @@ class ProgramRepository(context: Context) {
         val removed: Int
         db2.beginTransaction()
         try {
+            borrowedFrom(id).forEach { (plan, _) ->
+                val dokad = db2.rawQuery(
+                    """
+                    SELECT g.id FROM program_slot s JOIN program g ON g.id = s.program_id
+                    WHERE s.plan_id = ? AND s.program_id <> ?
+                    ORDER BY g.is_active DESC, g.position, g.id LIMIT 1
+                    """.trimIndent(),
+                    arrayOf(plan.id.toString(), id.toString())
+                ).mapAll { it.long("id") }.first()
+                db2.update("plan", ContentValues().apply {
+                    put("program_id", dokad)
+                    put("position", planCount(dokad))
+                }, "id = ?", arrayOf(plan.id.toString()))
+            }
             val plans = db2.rawQuery(
                 "SELECT id FROM plan WHERE program_id = ?", arrayOf(id.toString())
             ).mapAll { it.long("id") }
@@ -231,6 +268,198 @@ class ProgramRepository(context: Context) {
             "SELECT COUNT(*) AS n FROM plan WHERE program_id = ?",
             arrayOf(programId.toString())
         ).mapAll { it.int("n") }.firstOrNull() ?: 0
+
+    // ---- Kolejność treningów ------------------------------------------------
+
+    private fun planFrom(c: Cursor) = Plan(
+        id = c.long("id"), name = c.str("name"), position = c.int("position"),
+        programId = c.longOrNull("program_id"), day = c.intOrNull("day")
+    )
+
+    private fun slots(programId: Long): List<OrderSlot> =
+        db.readableDatabase.rawQuery(
+            """
+            SELECT s.id AS slot_id, p.*, g.name AS program_name
+            FROM program_slot s
+            JOIN plan p ON p.id = s.plan_id
+            LEFT JOIN program g ON g.id = p.program_id
+            WHERE s.program_id = ?
+            ORDER BY s.position, s.id
+            """.trimIndent(),
+            arrayOf(programId.toString())
+        ).mapAll { c ->
+            val plan = planFrom(c)
+            OrderSlot(
+                id = c.long("slot_id"),
+                plan = plan,
+                fromProgram = if (plan.programId == programId) null else c.strOrNull("program_name")
+            )
+        }
+
+    /**
+     * Kolejność planu i miejsce policzone z historii - reguła w [UnitOrder].
+     *
+     * Trening bez żadnej serii się nie liczy: pomyłkowy start zakończony od
+     * razu przesuwał kolejność, jakby jednostka została zrobiona.
+     */
+    fun order(programId: Long): OrderState {
+        val slots = slots(programId)
+        val (from, start) = db.readableDatabase.rawQuery(
+            "SELECT order_from, order_start FROM program WHERE id = ?", arrayOf(programId.toString())
+        ).mapAll { it.long("order_from") to it.int("order_start") }.firstOrNull() ?: (0L to 0)
+        val done = db.readableDatabase.rawQuery(
+            """
+            SELECT s.id, s.plan_id, s.started_at, s.local_id FROM session s
+            WHERE s.ended_at IS NOT NULL AND s.started_at >= ?
+              AND s.plan_id IN (SELECT plan_id FROM program_slot WHERE program_id = ?)
+              AND EXISTS (SELECT 1 FROM set_entry e WHERE e.session_id = s.id)
+            ORDER BY s.started_at
+            """.trimIndent(),
+            arrayOf(from.toString(), programId.toString())
+        ).mapAll {
+            UnitOrder.Done(it.long("plan_id"), it.long("started_at")) to
+                (it.strOrNull("local_id") ?: it.long("id").toString())
+        }
+        return OrderState(
+            slots = slots,
+            from = from,
+            place = UnitOrder.place(slots.map { it.plan.id }, start, from, done.map { it.first }),
+            counted = done.map { it.second }
+        )
+    }
+
+    /**
+     * Zapis kolejności w nowym kształcie. Następna zostaje ta sama, a gdy
+     * jej już nie ma - najbliższa za nią.
+     */
+    fun saveOrder(programId: Long, slots: List<OrderSlot>) {
+        val w = db.writable
+        w.beginTransaction()
+        try {
+            rewriteOrder(w, programId, slots.map { it.id to it.plan.id })
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+    }
+
+    /**
+     * [slots] to pary: numer pozycji (nowa - zero albo mniej) i numer jednostki.
+     *
+     * Jednostki, które w międzyczasie skasowano, wypadają po cichu: szkic
+     * mógł leżeć otwarty, a klucz obcy wywróciłby cały zapis.
+     */
+    private fun rewriteOrder(w: SQLiteDatabase, programId: Long, slots: List<Pair<Long, Long>>) {
+        val now = order(programId)
+        val istnieja = w.rawQuery("SELECT id FROM plan", null).mapAll { it.long("id") }.toSet()
+        w.delete("program_slot", "program_id = ?", arrayOf(programId.toString()))
+        val ids = slots.filter { it.second in istnieja }.mapIndexed { i, (id, planId) ->
+            w.insertOrThrow("program_slot", null, ContentValues().apply {
+                if (id > 0) put("id", id)
+                put("program_id", programId)
+                put("plan_id", planId)
+                put("position", i)
+            })
+        }
+        val trwa = w.rawQuery("SELECT MIN(started_at) AS t FROM session WHERE ended_at IS NULL", null)
+            .mapAll { it.longOrNull("t") }.firstOrNull()
+        w.update("program", ContentValues().apply {
+            put("order_start", UnitOrder.startAfterEdit(now.slots.map { it.id }, now.place.next, ids))
+            put("order_from", UnitOrder.fromAfterEdit(now.from, trwa, System.currentTimeMillis()))
+        }, "id = ?", arrayOf(programId.toString()))
+    }
+
+    /** Ręczne „Ustaw jako następny": liczymy od tej pozycji i od teraz. */
+    fun setNext(programId: Long, position: Int) {
+        db.writable.update("program", ContentValues().apply {
+            put("order_start", position)
+            put("order_from", System.currentTimeMillis())
+        }, "id = ?", arrayOf(programId.toString()))
+    }
+
+    /** Nowa jednostka, od razu na końcu kolejności swojego planu. */
+    fun addUnit(programId: Long, name: String): Long {
+        val w = db.writable
+        w.beginTransaction()
+        try {
+            val id = w.insertOrThrow("plan", null, ContentValues().apply {
+                put("name", name)
+                put("position", planCount(programId))
+                put("program_id", programId)
+            })
+            appendToOrder(w, programId, id)
+            w.setTransactionSuccessful()
+            return id
+        } finally {
+            w.endTransaction()
+        }
+    }
+
+    private fun appendToOrder(w: SQLiteDatabase, programId: Long, planId: Long) =
+        rewriteOrder(w, programId, slots(programId).map { it.id to it.plan.id } + (0L to planId))
+
+    /**
+     * Usuwa jednostkę i zdejmuje ją z kolejności każdego planu, w którym stoi.
+     *
+     * Sama kaskada zostawiałaby dziury w numeracji i punkt startu wskazujący
+     * inną jednostkę, niż była następna.
+     */
+    fun deleteUnit(planId: Long) {
+        val w = db.writable
+        w.beginTransaction()
+        try {
+            w.rawQuery(
+                "SELECT DISTINCT program_id FROM program_slot WHERE plan_id = ?",
+                arrayOf(planId.toString())
+            ).mapAll { it.long("program_id") }.forEach { program ->
+                val zostaja = slots(program).filter { it.plan.id != planId }.map { it.id to it.plan.id }
+                // Zniknęła jedyna w kolejności, a plan ma jeszcze inne, kiedyś
+                // z niej zdjęte - bez nich nie byłoby żadnej następnej.
+                rewriteOrder(w, program, zostaja.ifEmpty {
+                    w.rawQuery(
+                        "SELECT id FROM plan WHERE program_id = ? AND id <> ? ORDER BY position, id",
+                        arrayOf(program.toString(), planId.toString())
+                    ).mapAll { 0L to it.long("id") }
+                })
+            }
+            w.delete("plan", "id = ?", arrayOf(planId.toString()))
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+    }
+
+    /** Nazwy planów, w których kolejności stoi jednostka - do pytania przy usuwaniu. */
+    fun programsUsing(planId: Long): List<String> =
+        db.readableDatabase.rawQuery(
+            """
+            SELECT DISTINCT g.id, g.name, g.position FROM program_slot s
+            JOIN program g ON g.id = s.program_id
+            WHERE s.plan_id = ? ORDER BY g.position, g.id
+            """.trimIndent(),
+            arrayOf(planId.toString())
+        ).mapAll { it.str("name") }
+
+    /** Jednostki tego planu stojące w kolejności innych - z nazwami tamtych planów. */
+    fun borrowedFrom(programId: Long): List<Pair<Plan, List<String>>> {
+        val plany = db.readableDatabase.rawQuery(
+            """
+            SELECT DISTINCT p.* FROM plan p JOIN program_slot s ON s.plan_id = p.id
+            WHERE p.program_id = ? AND s.program_id <> ?
+            ORDER BY p.position, p.id
+            """.trimIndent(),
+            arrayOf(programId.toString(), programId.toString())
+        ).mapAll(::planFrom)
+        return plany.map { plan ->
+            plan to db.readableDatabase.rawQuery(
+                """
+                SELECT DISTINCT g.id, g.name FROM program_slot s JOIN program g ON g.id = s.program_id
+                WHERE s.plan_id = ? AND s.program_id <> ?
+                """.trimIndent(),
+                arrayOf(plan.id.toString(), programId.toString())
+            ).mapAll { it.str("name") }
+        }
+    }
 
     // ---- Gotowe plany z PlanLibrary ----------------------------------------
     //
@@ -256,6 +485,7 @@ class ProgramRepository(context: Context) {
                 putNull("note")
                 put("position", istniejace.size)
                 put("is_active", if (istniejace.isEmpty()) 1 else 0)
+                put("order_from", System.currentTimeMillis())
             })
             template.units.forEachIndexed { i, unit -> insertUnit(w, id, unit.name, i, unit) }
             w.setTransactionSuccessful()
@@ -311,6 +541,7 @@ class ProgramRepository(context: Context) {
             })
             pos += 1
         }
+        appendToOrder(w, programId, planId)
         return planId
     }
 
@@ -402,13 +633,6 @@ class PlanRepository(context: Context) {
         }
     )
 
-    fun insertPlan(name: String, position: Int, programId: Long? = null, day: Int? = null): Long =
-        db.writable.insert("plan", null, ContentValues().apply {
-            put("name", name)
-            put("position", position)
-            if (programId != null) put("program_id", programId) else putNull("program_id")
-            if (day != null) put("day", day) else putNull("day")
-        })
 
     fun setPlanDay(id: Long, day: Int?): Int =
         db.writable.update(
@@ -427,8 +651,6 @@ class PlanRepository(context: Context) {
             "id = ?", arrayOf(id.toString())
         )
 
-    fun deletePlan(id: Long): Int =
-        db.writable.delete("plan", "id = ?", arrayOf(id.toString()))
 
     fun upsertItem(item: PlanItem): Long {
         val values = ContentValues().apply {

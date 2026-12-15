@@ -83,9 +83,12 @@ internal class UnitDraft(plan: Plan) {
 
     fun move(item: PlanItem, up: Boolean) {
         val i = items.indexOfFirst { it.id == item.id }
-        val j = if (up) i - 1 else i + 1
-        if (i < 0 || j !in items.indices) return
-        items = items.toMutableList().apply { add(j, removeAt(i)) }
+        moveTo(i, if (up) i - 1 else i + 1)
+    }
+
+    /** Przesunięcie palcem bywa o kilka miejsc naraz, stąd numery zamiast kierunku. */
+    fun moveTo(from: Int, to: Int) {
+        items = items.moved(from, to)
     }
 
     fun remove(item: PlanItem) {

@@ -59,10 +59,17 @@ object PlanVolume {
     }
 
     /**
+     * Jednostki tak, jak wypadają w obiegu kolejności - powtórzona dwa razy
+     * liczy się dwa razy, a wyjęta z kolejności wcale, bo nikt jej nie robi.
+     */
+    fun inOrder(units: Map<Long, List<PlanItem>>, order: List<Long>): List<List<PlanItem>> =
+        order.mapNotNull { units[it] }
+
+    /**
      * Serie tygodniowo na partię dla całego planu.
      *
-     * @param units pozycje każdej jednostki planu; jednostka pusta też jest
-     *   w rotacji, więc też dzieli treningi
+     * @param units pozycje jednostek w kolejności planu ([inOrder]); jednostka
+     *   pusta też jest w rotacji, więc też dzieli treningi
      *
      * Ćwiczenie liczy się w całości do swojej partii (W3). Partie „inne"
      * i puste pomijamy - nie wiemy, co trenują (W12). Zaokrąglamy dopiero

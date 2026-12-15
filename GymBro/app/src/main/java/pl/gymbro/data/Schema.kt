@@ -47,8 +47,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
          * 31 - serie ogolnego treningu silowego nagranego telefonem (phone_set)
          * 32 - treningi z zegarka usuniete z historii (hidden_session)
          * 33 - ulubione produkty i dania (food_favorite)
+         * 34 - kolejnosc treningow w planie, z powtorkami (program_slot)
          */
-        const val VERSION = 33
+        const val VERSION = 34
 
         /**
          * Stan aplikacji - pary klucz-wartosc, ktore nie naleza do zadnej
@@ -216,6 +217,67 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
                 food_id  INTEGER PRIMARY KEY REFERENCES food(id) ON DELETE CASCADE,
                 added_at INTEGER NOT NULL
             )
+            """.trimIndent()
+        )
+
+        /**
+         * Kolejność treningów w planie -
+         * `.ai/specs/SPEC-003-2026-12-15-kolejnosc-treningow.md`.
+         *
+         * Osobna tabela, nie `plan.position`: ta sama jednostka stoi
+         * w kolejności kilka razy (A, A, B, C) i w kolejności więcej niż
+         * jednego planu. `plan.position` dalej układa listę jednostek.
+         *
+         * Miejsca w kolejności nie zapisujemy, tylko punkt startu: od której
+         * pozycji (`order_start`) i od jakiej godziny (`order_from`) liczyć
+         * skończone treningi. Zapisany wskaźnik rozjeżdżałby się z historią
+         * po każdym usuniętym treningu i po każdym dosłanym z zegarka.
+         *
+         * Istniejące plany dostają każdą jednostkę raz i zaczynają od tej,
+         * którą wskazywała dotychczasowa reguła - najdawniej robionej.
+         * Trwający trening ma się jeszcze policzyć, stąd jego początek
+         * zamiast chwili migracji. Na świeżej bazie te zapytania nie mają
+         * czego ruszyć.
+         *
+         * JOIN z `program`: `plan.program_id` nie ma klucza obcego, więc
+         * jednostka po skasowanym planie wywróciłaby tu całą migrację.
+         */
+        private val V34_STATEMENTS = listOf(
+            """
+            CREATE TABLE program_slot (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                program_id INTEGER NOT NULL REFERENCES program(id) ON DELETE CASCADE,
+                plan_id    INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE,
+                position   INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+            "CREATE INDEX idx_program_slot ON program_slot(program_id, position)",
+            "ALTER TABLE program ADD COLUMN order_from INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE program ADD COLUMN order_start INTEGER NOT NULL DEFAULT 0",
+            """
+            INSERT INTO program_slot (program_id, plan_id, position)
+            SELECT p.program_id, p.id, (
+                SELECT COUNT(*) FROM plan q
+                WHERE q.program_id = p.program_id
+                  AND (q.position < p.position OR (q.position = p.position AND q.id < p.id))
+            )
+            FROM plan p JOIN program g ON g.id = p.program_id
+            """.trimIndent(),
+            """
+            UPDATE program SET
+                order_from = COALESCE(
+                    (SELECT MIN(started_at) FROM session WHERE ended_at IS NULL),
+                    CAST(strftime('%s', 'now') AS INTEGER) * 1000
+                ),
+                order_start = COALESCE((
+                    SELECT s.position FROM program_slot s
+                    WHERE s.program_id = program.id
+                    ORDER BY COALESCE((
+                        SELECT MAX(x.started_at) FROM session x
+                        WHERE x.plan_id = s.plan_id AND x.ended_at IS NOT NULL
+                    ), -1), s.position
+                    LIMIT 1
+                ), 0)
             """.trimIndent()
         )
 
@@ -795,6 +857,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         V31_STATEMENTS.forEach { db.execSQL(it) }
         V32_STATEMENTS.forEach { db.execSQL(it) }
         V33_STATEMENTS.forEach { db.execSQL(it) }
+        V34_STATEMENTS.forEach { db.execSQL(it) }
 
         Seed.populate(db)
         FoodSeed.populate(db)
@@ -990,6 +1053,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
 
         if (oldVersion < 33) {
             V33_STATEMENTS.forEach { db.execSQL(it) }
+        }
+
+        if (oldVersion < 34) {
+            V34_STATEMENTS.forEach { db.execSQL(it) }
         }
     }
 }

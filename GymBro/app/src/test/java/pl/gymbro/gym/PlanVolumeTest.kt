@@ -38,6 +38,18 @@ class PlanVolumeTest {
     }
 
     @Test
+    fun `jednostka dwa razy w kolejnosci liczy sie dwa razy`() {
+        val units = mapOf(1L to listOf(item("klatka", 4)), 2L to listOf(item("plecy", 6)), 3L to listOf(item("nogi", 5)))
+        // Obieg A, A, B przy trzech treningach w tygodniu: A dwa razy, B raz.
+        // Jednostka 3 jest w planie, ale nie w kolejności.
+        val freq = PlanVolume.frequency(daysAgo(6, 4, 1), now)
+        assertEquals(
+            mapOf("klatka" to 8, "plecy" to 6),
+            PlanVolume.weeklySets(PlanVolume.inOrder(units, listOf(1L, 1L, 2L)), freq)
+        )
+    }
+
+    @Test
     fun `trzy treningi w ostatnim tygodniu to trzy w tygodniu, nie trzy czwarte`() {
         val freq = PlanVolume.frequency(daysAgo(6, 4, 1), now)
         assertEquals(3.0, freq.perWeek!!, 0.001)

@@ -89,6 +89,19 @@ data class Program(
     val isActive: Boolean = false
 )
 
+/**
+ * Pozycja w kolejności treningów planu (`program_slot`).
+ *
+ * Ta sama jednostka może stać w niej kilka razy i może pochodzić z innego
+ * planu - wtedy [fromProgram] niesie jego nazwę. Numer zero ma pozycja
+ * jeszcze niezapisana, a w szkicu na ekranie - ujemny.
+ */
+data class OrderSlot(
+    val id: Long = 0,
+    val plan: Plan,
+    val fromProgram: String? = null
+)
+
 /** Jednostka treningowa w rotacji - np. A, B, C albo Push, Pull, Legs. */
 data class Plan(
     val id: Long = 0,

@@ -26,8 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Card
@@ -101,6 +99,8 @@ import pl.gymbro.gym.PlanVolume
 @Composable
 internal fun UnitEditorScreen(
     draft: UnitDraft,
+    /** Plan, z którego otwarto jednostkę - liczy się w nim także pożyczona z innego. */
+    programId: Long?,
     profile: UserProfile,
     inventory: Inventory,
     highlight: Long? = null,
@@ -113,6 +113,11 @@ internal fun UnitEditorScreen(
     var expanded by remember(draft.planId, highlight) { mutableStateOf(highlight) }
     var picking by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    // Rozwinięta karta zwija się na czas przesuwania: ma wysokość ekranu
+    // i nie było widać, między co się ją wkłada.
+    val reorder = rememberReorder(listState, onStart = { expanded = null }) { from, to ->
+        draft.moveTo(draft.items.indexOfFirst { it.id == from }, draft.items.indexOfFirst { it.id == to })
+    }
 
     // Pozostałe jednostki planu i częstotliwość treningów - do licznika serii
     // na partię. Wczytane raz: w tym ekranie zmienia się tylko ta jednostka.
@@ -120,10 +125,9 @@ internal fun UnitEditorScreen(
     val volume by remember(draft.planId) {
         derivedStateOf {
             val input = volumeInput ?: return@derivedStateOf null
-            // Licznik liczy plan tej jednostki, nie aktywny (W11).
-            val others = input.units.filterKeys { it != draft.planId }.values.toList()
-            val before = PlanVolume.weeklySets(others + listOf(draft.savedItems), input.freq)
-            val after = PlanVolume.weeklySets(others + listOf(draft.items), input.freq)
+            // Licznik liczy otwarty plan, nie aktywny (W11).
+            val before = input.weekly(draft.planId to draft.savedItems)
+            val after = input.weekly(draft.planId to draft.items)
             Triple(after, input.freq, PlanVolume.warnings(before, after))
         }
     }
@@ -133,7 +137,7 @@ internal fun UnitEditorScreen(
             planRepo.items(draft.planId) to planRepo.planById(draft.planId)
         }
         if (plan != null) draft.load(items, plan)
-        volumeInput = withContext(Dispatchers.IO) { loadPlanVolume(context, plan?.programId) }
+        volumeInput = withContext(Dispatchers.IO) { loadPlanVolume(context, programId) }
         // Zajrzenie w jednostkę gasi jej plakietkę, ale propozycje zostają
         // do decyzji. Plakietka przelicza się od razu, nie dopiero po wyjściu
         // z zakładki - inaczej świeciła nad ćwiczeniem, które właśnie oglądasz.
@@ -190,20 +194,30 @@ internal fun UnitEditorScreen(
             }
 
             itemsIndexed(draft.items, key = { _, it -> it.id }) { index, item ->
-                ExerciseCard(
-                    item = item,
-                    number = index + 1,
-                    inventory = inventory,
-                    expanded = expanded == item.id,
-                    highlighted = highlight == item.id,
-                    first = index == 0,
-                    last = index == draft.items.lastIndex,
-                    onToggle = { expanded = if (expanded == item.id) null else item.id },
-                    onChange = draft::update,
-                    onMove = { up -> draft.move(item, up) },
-                    onDelete = { draft.remove(item) },
-                    onAdvice = { accept -> if (accept) draft.accept(item) else draft.skip(item) }
-                )
+                ReorderItem(reorder, item.id) {
+                    ExerciseCard(
+                        item = item,
+                        number = index + 1,
+                        inventory = inventory,
+                        expanded = expanded == item.id,
+                        highlighted = highlight == item.id,
+                        first = index == 0,
+                        last = index == draft.items.lastIndex,
+                        // Uchwytem jest nagłówek karty: w rozwiniętej niżej są
+                        // przyciski, które też się przytrzymuje.
+                        handle = Modifier.reorderHandle(reorder, item.id),
+                        onToggle = {
+                            // Przytrzymanie bez ruchu kończy się jak dotknięcie.
+                            if (reorder.dragged == null) {
+                                expanded = if (expanded == item.id) null else item.id
+                            }
+                        },
+                        onChange = draft::update,
+                        onMove = { up -> draft.move(item, up) },
+                        onDelete = { draft.remove(item) },
+                        onAdvice = { accept -> if (accept) draft.accept(item) else draft.skip(item) }
+                    )
+                }
             }
 
             // Dopiero po wczytaniu. Obecny od początku był jedynym elementem
@@ -313,6 +327,7 @@ private fun ExerciseCard(
     highlighted: Boolean,
     first: Boolean,
     last: Boolean,
+    handle: Modifier,
     onToggle: () -> Unit,
     onChange: (PlanItem) -> Unit,
     onMove: (up: Boolean) -> Unit,
@@ -372,8 +387,10 @@ private fun ExerciseCard(
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(
-                Modifier.fillMaxWidth().tap(RoundedCornerShape(8.dp), onClick = onToggle),
-                verticalAlignment = Alignment.Top
+                Modifier.fillMaxWidth().then(handle).tap(RoundedCornerShape(8.dp), onClick = onToggle),
+                // Strzałki są wyższe niż nazwa z pigułkami - wyrównane do góry
+                // zostawiały pod nimi pusty pas.
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     Modifier
@@ -408,6 +425,9 @@ private fun ExerciseCard(
                     contentDescription = if (expanded) "Zwiń" else "Rozwiń",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                // Strzałki na wierzchu karty. Na dole rozwiniętej trzeba było
+                // ją otworzyć i przewinąć, żeby w ogóle się o nich dowiedzieć.
+                MoveArrows(first, last, onMove)
             }
 
             item.advice?.let { czeka ->
@@ -577,12 +597,7 @@ private fun ExerciseCard(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { onMove(true) }, enabled = !first) {
-                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Wyżej")
-                }
-                IconButton(onClick = { onMove(false) }, enabled = !last) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Niżej")
-                }
+
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDelete) {
                     Icon(
@@ -800,8 +815,7 @@ internal fun NewUnitFlow(
                 onClick = {
                     scope.launch {
                         val id = withContext(Dispatchers.IO) {
-                            val n = planRepo.plansOf(program.id).size
-                            planRepo.insertPlan(name.trim(), n, program.id)
+                            programRepo.addUnit(program.id, name.trim())
                         }
                         open(id)
                     }
@@ -837,6 +851,7 @@ internal fun NewUnitFlow(
             val draft = rememberAutoSavedDraft(plan)
             UnitEditorScreen(
                 draft = draft,
+                programId = program.id,
                 profile = profile,
                 inventory = inventory,
                 header = {

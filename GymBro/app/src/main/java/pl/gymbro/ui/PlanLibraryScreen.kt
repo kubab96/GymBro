@@ -219,6 +219,7 @@ fun PlanLibraryScreen(
         val draft = rememberAutoSavedDraft(editing)
         UnitEditorScreen(
             draft = draft,
+            programId = draftId,
             profile = profile,
             inventory = inventory,
             header = {
