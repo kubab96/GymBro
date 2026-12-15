@@ -80,7 +80,7 @@ function makePhone() {
     3: { name: 'C - wyciagi', items: [[1, 2], [6, 2]] }
   }
   const P = {
-    sessions: [], nextId: 101, nextSet: 1, seen: new Map(), odmowy: [],
+    sessions: [], nextId: 101, nextSet: 1, seen: new Map(), odmowy: [], slady: [],
     // Sesje skasowane jako puste - patrz [run], znany przypadek.
     skasowane: {},
     glucha: false, mostPadl: false, gubiOdpowiedz: false, wstrzymane: false, zatrzymane: []
@@ -375,6 +375,12 @@ function makePhone() {
   P.request = (req) => {
     const m = req.method
     const p = req.params || {}
+    // WatchApi.slad: plik awarii, zadnej sesji nie dotyka.
+    if (m === 'TRACE') {
+      if (STARY_TEL) return { error: 'nieznana sciezka', reject: true }
+      if (P.slady[P.slady.length - 1] !== p.text) P.slady.push(p.text)
+      return { ok: true }
+    }
     if (m === 'UNITS') {
       const lista = unitsJson()
       const v = skrot(JSON.stringify(lista))
@@ -701,6 +707,9 @@ async function run(seed, krokow) {
     // dojadą serie, które zegarek do niej przypisał. Odmowę widać na zegarku.
     const odmowy = phone.odmowy.filter((o) => !phone.skasowane[Number(o.p.sid)])
     if (odmowy.length) fail('telefon odrzucil polecenia', JSON.stringify(odmowy.slice(0, 3)))
+    // Slad powtorzony to slad, ktory zegarek zapisal dwa razy.
+    const powtorki = phone.slady.filter((t, i) => phone.slady.indexOf(t) !== i)
+    if (powtorki.length) fail('ten sam slad dwa razy', powtorki[0])
     const otwarte = phone.sessions.filter((s) => s.endedAt == null)
     if (otwarte.length > 1) fail('dwie trwajace sesje na telefonie', JSON.stringify(otwarte.map((s) => s.id)))
   }

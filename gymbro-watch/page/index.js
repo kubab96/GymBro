@@ -217,6 +217,22 @@ const STORE_KEY = 'session'
 // bo musi przezyc koniec treningu - zaleglosc dojezdza zwykle juz po nim.
 const REJ_KEY = 'gymbro-rejected'
 
+// Slady po zniknieciu aplikacji w trakcie treningu, czekajace na telefon.
+const TRACE_KEY = 'gymbro-trace'
+// Wiecej i tak nikt nie przeczyta, a kazdy wpis to zapis pliku.
+const TRACE_MAX = 10
+const TRACE_ZNAKOW = 500
+// Slad idzie chwile po tym, jak telefon sie odezwal, nigdy pod palcem.
+const TRACE_MS = 1500
+// Znikniecie tak krotko po klawiszu domowym to wyjscie, nie awaria.
+const DOMOWY_MS = 3000
+const NAZWY_WIDOKOW = {
+  [VIEW_SETS]: 'serie', [VIEW_EDIT]: 'edycja', [VIEW_DONE]: 'podsumowanie',
+  [VIEW_CONTROL]: 'sterowanie', [VIEW_START]: 'wybór', [VIEW_STATS]: 'czas',
+  [VIEW_HEART]: 'tętno', [VIEW_LOG]: 'dziennik', [VIEW_FIX]: 'poprawka',
+  [VIEW_TONS]: 'ćwiczenia'
+}
+
 const REQUEST_TIMEOUT_MS = 8000
 // Ponawianie wysylki: od pieciu sekund, z podwajaniem, do dwoch minut.
 // Stale pytanie martwego telefonu co piec sekund obciaza zegarek do konca
@@ -273,14 +289,20 @@ const RING_LINE = 12
 const RING_GAP_DEG = 4
 const RING_DONE = 0x37d6c0
 const RING_TODO = 0x2a3036
+// Napis w pigułce ciężaru: szerokość pola i pismo od największego. Mniejsze
+// idzie dopiero wtedy, gdy większym napis się nie mieści.
+const LOAD_W = 200
+const LOAD_SIZES = [21, 18, 15]
 // Przycisk serii na środku i strzałki na bokach tarczy.
 const COUNT_SIZE = 62
 const SIDE_COLOR = 0x1c2024
 // Tło kafelka podsumowania: ciemniejsze od przycisku powrotu, żeby
 // kafelek nie wyglądał na coś do naciśnięcia.
-// Łuk przerwy ubywa krokami po ćwierć stopnia. Krok co stopień (4 px na
-// krawędzi tarczy, trzy razy na sekundę) wciąż było widać jako ucinanie.
-const LUK_KROK_DEG = 0.25
+// Łuk przerwy ubywa krokami po pół stopnia, czyli około 2 px na krawędzi
+// tarczy. Krok co stopień było widać jako ucinanie, a ćwierć stopnia kosztowała
+// 26 tysięcy zegarów i zapisów na godzinę treningu - ponad cztery piąte całej
+// pracy strony, jednego z podejrzanych o zniknięcie aplikacji 9.12.
+const LUK_KROK_DEG = 0.5
 // Najkrótszy odstęp kroków: ok. 15 na sekundę. Częściej oko nie rozróżni,
 // a każdy krok to zapis do widgetu w wątku, którego potrzebują przyciski.
 const LUK_MIN_MS = 66
@@ -500,7 +522,7 @@ Page({
 
   planujZapisKolejki() {
     if (this.kolejkaTimer) return
-    this.kolejkaTimer = setTimeout(() => {
+    this.kolejkaTimer = this.zegar('zapis kolejki', () => {
       this.kolejkaTimer = null
       if (this.zajeteRysowaniem()) {
         this.planujZapisKolejki()
@@ -702,7 +724,7 @@ Page({
   /** Zapis za chwilę, i nigdy pod palcem. */
   planujZapis() {
     if (this.pamiecTimer) return
-    this.pamiecTimer = setTimeout(() => {
+    this.pamiecTimer = this.zegar('zapis stanu', () => {
       this.pamiecTimer = null
       if (this.zajeteRysowaniem()) {
         this.planujZapis()
@@ -770,7 +792,15 @@ Page({
         planId: this.state.planId,
         startedAt: this.state.startedAt,
         sessionSec: this.state.sessionSec,
-        sessionAt: this.state.sessionAt
+        sessionAt: this.state.sessionAt,
+        // Slad zycia: gdy nastepne uruchomienie zastanie go bez [koniec],
+        // aplikacja zginela, a nie zostala zamknieta - patrz [zauwazSlad].
+        // Jedzie w tym samym zapisie, wiec nic nie kosztuje.
+        slad: {
+          od: this.zyjeOd, at: Date.now(), koniec: !!this.konczy,
+          domowy: this.domowyAt || 0, klawisz: this.ostatniKlawisz || '',
+          widok: this.state.view, kolejka: this.czeka()
+        }
       }))
     } catch (e) {
       this.store = null
@@ -800,6 +830,7 @@ Page({
   restoreLocalZOdczytow() {
     const zapis = this.czytaj(STORE_KEY)
     if (!zapis || !zapis.sessionId) return false
+    this.zauwazSlad(zapis)
     // Trening sprzed wielu godzin to trening zapomniany, nie przerwany.
     // Wskrzeszony pokazywal sie jako "wczesniej rozpoczety" i wysylal
     // polecenia do sesji, ktorej telefon juz dawno nie ma.
@@ -875,6 +906,134 @@ Page({
     }
     this.zmienione()
     return true
+  },
+
+  // ---- Slad po zniknieciu aplikacji ---------------------------------------
+  //
+  // 9.12 aplikacja zniknela z zegarka w srodku przysiadow i nie zostalo po tym
+  // nic: zegarek nie pokazuje bledow, a telefon widzi tylko cisze. Zegarek
+  // zapisuje wiec, kiedy wstal i kiedy ostatnio zyl, a nastepne uruchomienie
+  // sprawdza, czy poprzednie sie pozegnalo. Wpis laduje w awarie.txt telefonu.
+
+  /** Poprzednie uruchomienie skonczylo sie w trakcie treningu - jak? */
+  zauwazSlad(zapis) {
+    const s = zapis.slad
+    if (!s || !s.od) return
+    this.wczytajSlady()
+    // Ten sam zapis widziany drugi raz: aplikacja zginela, zanim zdazyla
+    // zapisac nowy. Jeden wpis wystarczy.
+    if (this.slady.od === s.od) return
+    this.slady.od = s.od
+    const domowy = !!s.domowy && s.at - s.domowy < DOMOWY_MS
+    const lista = ((this.czytaj(HEAVY_KEY) || {}).data || {}).exercises || []
+    this.dopiszSlad((s.koniec || domowy ? 'wyjście' : 'awaria') +
+      ', chodziła ' + Math.round((s.at - s.od) / 60000) + ' min' +
+      ', ostatnio żyła ' + this.godzina(s.at) + ', wróciła ' + this.godzina(Date.now()) +
+      ', ekran ' + (NAZWY_WIDOKOW[s.widok] || s.widok) +
+      ', ' + (zapis.pausedLocal ? 'wstrzymany' : zapis.phase === PHASE_REST ? 'przerwa' : 'seria') +
+      ', ćwiczenie ' + ((zapis.index || 0) + 1) + (lista.length ? ' z ' + lista.length : '') +
+      ', kolejka ' + (s.kolejka || 0) +
+      ', ' + (domowy ? 'klawisz domowy' : s.klawisz ? 'ostatni klawisz ' + s.klawisz : 'bez klawisza'))
+  },
+
+  godzina(ms) {
+    const t = new Date(ms)
+    const dwie = (n) => (n < 10 ? '0' : '') + n
+    return dwie(t.getHours()) + ':' + dwie(t.getMinutes()) + ':' + dwie(t.getSeconds())
+  },
+
+  wczytajSlady() {
+    if (this.slady) return
+    this.slady = { od: 0, lista: [] }
+    if (!this.store) return
+    try {
+      const z = JSON.parse(this.store.getItem(TRACE_KEY) || 'null')
+      if (z && z.lista) this.slady = { od: z.od || 0, lista: z.lista }
+    } catch (e) {}
+  },
+
+  zapiszSlady() {
+    if (!this.store) return
+    try { this.store.setItem(TRACE_KEY, JSON.stringify(this.slady)) } catch (e) {}
+  },
+
+  /** Do pliku od razu: nastepnej chwili moze juz nie byc. */
+  dopiszSlad(tekst) {
+    this.wczytajSlady()
+    this.slady.lista = this.slady.lista.concat([tekst.slice(0, TRACE_ZNAKOW)]).slice(-TRACE_MAX)
+    this.zapiszSlady()
+  },
+
+  /**
+   * Wysylka sladow, gdy telefon wlasnie sie odezwal.
+   *
+   * Poza kolejka treningu: slad nie jest seria i nie moze jej blokowac,
+   * a telefon sprzed tej zmiany odrzucilby go jak serie - z napisem
+   * "Telefon odrzucił: 1" na zegarku. Bez wlasnego ponawiania: telefon i tak
+   * odzywa sie przy kazdej serii.
+   */
+  planujSlady() {
+    this.wczytajSlady()
+    if (!this.slady.lista.length || this.sladTimer || this.sladLeci) return
+    this.sladTimer = this.zegar('slad', () => {
+      this.sladTimer = null
+      // Najpierw serie. Po nich telefon odezwie sie znowu.
+      if (this.draining || this.czeka()) return
+      if (this.zajeteRysowaniem()) {
+        this.planujSlady()
+        return
+      }
+      this.wyslijSlad()
+    }, TRACE_MS)
+  },
+
+  wyslijSlad() {
+    const tekst = this.slady.lista[0]
+    if (!tekst) return
+    this.sladLeci = true
+    this.ask('TRACE', { text: tekst })
+      .then((reply) => {
+        this.sladLeci = false
+        const data = (reply && reply.data) || reply || {}
+        if (data.retry) return
+        // Przyjety albo odrzucony - telefon bez tej sciezki nie przyjmie go
+        // nigdy, wiec trzymanie wpisu nic by nie dalo.
+        this.slady.lista = this.slady.lista.filter((x) => x !== tekst)
+        this.zapiszSlady()
+        this.planujSlady()
+      })
+      .catch(() => { this.sladLeci = false })
+  },
+
+  /**
+   * Wejscie do naszego kodu z zewnatrz: zegar, gest, klawisz, przycisk.
+   *
+   * Wyjatek, ktory stad wyjdzie, trafia do systemu, a co ten z nim robi,
+   * dokumentacja nie mowi - moze wlasnie zamyka aplikacje. Trening ma isc
+   * dalej, a po bledzie ma zostac slad.
+   */
+  pilnuj(gdzie, fn, zamiast) {
+    try {
+      return fn()
+    } catch (e) {
+      this.zanotujBlad(gdzie, e)
+      return zamiast
+    }
+  },
+
+  zanotujBlad(gdzie, e) {
+    const co = gdzie + ': ' + ((e && e.message) || String(e))
+    // Blad w tykaniu zegara wraca co sekunde - zapisujemy go raz.
+    this.bledy = this.bledy || {}
+    if (this.bledy[co]) return
+    this.bledy[co] = true
+    const stos = e && e.stack ? String(e.stack).split('\n').slice(0, 4).join(' < ') : ''
+    this.dopiszSlad('błąd ' + this.godzina(Date.now()) + ', ' + co + (stos ? ' | ' + stos : ''))
+  },
+
+  /** Zegar, z ktorego wyjatek nie wychodzi do systemu. */
+  zegar(gdzie, fn, ms) {
+    return setTimeout(() => this.pilnuj(gdzie, fn), ms)
   },
 
   forget() {
@@ -985,7 +1144,7 @@ Page({
         return
       }
       if (i + 1 >= kroki.length) return
-      this.paraTimer = setTimeout(() => {
+      this.paraTimer = this.zegar('wibracja', () => {
         this.paraTimer = null
         krok(i + 1)
       }, kroki[i][0])
@@ -994,6 +1153,7 @@ Page({
   },
 
   build() {
+    this.zyjeOd = Date.now()
     // To, co nie dojechalo przed zgasnieciem ekranu, czeka w pamieci.
     this.restoreOutbox()
     this.restoreRejected()
@@ -1114,7 +1274,9 @@ Page({
         // jednostki, zanim cokolwiek się zaczęło, puszcza gest dalej.
         return view !== VIEW_START
     }
-    onGesture({ callback: (event) => this.gestSystemowy(event, 'system') })
+    // Po bledzie true, jak dla kazdego gestu w treningu: oddany systemowi
+    // zamknalby aplikacje.
+    onGesture({ callback: (event) => this.pilnuj('gest', () => this.gestSystemowy(event, 'system'), true) })
 
     // Każdy klawisz poza domowym, wstecz i wyborem obsługuje trening.
     // Na tym zegarku zostaje przez to dolny przycisk boczny.
@@ -1124,13 +1286,14 @@ Page({
     // oddawało klawisz systemowi - i ten wychodził z aplikacji w środku
     // treningu. Wyjście zostaje na klawiszu domowym, gdzie jego miejsce.
     onKey({
-      callback: (key, keyEvent) => {
+      callback: (key, keyEvent) => this.pilnuj('klawisz', () => {
+        this.zapamietajKlawisz(key)
         if (keyEvent !== KEY_EVENT_CLICK) return false
         if (key === KEY_HOME || key === KEY_BACK || key === KEY_SELECT) return false
         this.dotyk()
         this.sideButton()
         return true
-      }
+      }, true)
     })
 
     this.startHeartRate()
@@ -1154,6 +1317,9 @@ Page({
       // Ekran zgasl w tych kilku sekundach miedzy ostatnia seria planu
       // a podsumowaniem. Podsumowanie nalezy sie nadal.
       if (!this.state.wasComplete && this.localComplete()) this.zaplanujKoniec()
+      // Nowe uruchomienie zapisuje swoj slad od razu, a nie dopiero po pol
+      // minucie - inaczej szybka druga awaria wygladalaby na te pierwsza.
+      this.remember()
     } else {
       this.setMessage('Łączę z telefonem...')
     }
@@ -1163,7 +1329,27 @@ Page({
     this.planujBudowe()
   },
 
+  /**
+   * Ostatni klawisz, na wypadek gdyby aplikacja zaraz zniknela.
+   *
+   * Domowy oddajemy systemowi, a ten zamyka aplikacje - pod sztanga wciska go
+   * nadgarstek i z zewnatrz wyglada to jak awaria. Zapis od razu, bo nie
+   * wiadomo, czy system da jeszcze [onDestroy].
+   */
+  zapamietajKlawisz(key) {
+    if (key !== KEY_HOME) {
+      this.ostatniKlawisz = key === KEY_BACK ? 'wstecz' : key === KEY_SELECT ? 'wybór' : 'boczny'
+      return
+    }
+    // Jedno nacisniecie to kilka zdarzen - zapis raz.
+    const teraz = Date.now()
+    if (this.domowyAt && teraz - this.domowyAt < DOMOWY_MS) return
+    this.domowyAt = teraz
+    this.rememberNow()
+  },
+
   onDestroy() {
+    this.konczy = true
     // Ostatni moment na zapis: odlozony nie zdazylby sie wykonac.
     this.rememberNow()
     this.rememberOutboxNow()
@@ -1178,7 +1364,7 @@ Page({
     if (this.lukTimer) clearTimeout(this.lukTimer)
     // Reszta zegarow tez: zapisy zrobione wyzej wprost, a wysylka i dotkniecie
     // pola odpalone po zniszczeniu strony siegalyby do skasowanych widgetow.
-    ;['drainTimer', 'kolejkaTimer', 'pamiecTimer', 'klikTimer', 'budowaTimer'].forEach((k) => {
+    ;['drainTimer', 'kolejkaTimer', 'pamiecTimer', 'klikTimer', 'budowaTimer', 'sladTimer'].forEach((k) => {
       if (this[k]) clearTimeout(this[k])
       this[k] = null
     })
@@ -1349,7 +1535,7 @@ Page({
 
   /** Jedno tyknięcie na sekundę, odświeżające wyłącznie napisy z czasem. */
   startClock() {
-    const tick = () => {
+    const tyk = () => {
       if (this.state.built && !this.zakryte()) {
         if (COLUMN.indexOf(this.state.view) >= 0) this.paintWallClock()
         if (this.state.view === VIEW_SETS) this.paintClock()
@@ -1379,6 +1565,11 @@ Page({
       if (this.tickCount % 5 === 0 && (this.state.outbox || []).length) {
         this.scheduleDrain(this.drainWait || 0)
       }
+    }
+    // Nastepne tykniecie ustawia sie takze po bledzie w tym - inaczej jeden
+    // wyjatek zatrzymywalby zegar do konca treningu.
+    const tick = () => {
+      this.pilnuj('zegar', tyk)
       this.clockTimer = setTimeout(tick, 1000)
     }
     tick()
@@ -1553,7 +1744,7 @@ Page({
       this.palec = null
       this.dotyk()
       if (this.klikTimer) clearTimeout(this.klikTimer)
-      this.klikTimer = setTimeout(() => {
+      this.klikTimer = this.zegar('dotkniecie', () => {
         this.klikTimer = null
         onClick()
       }, KLIK_ZWLOKA_MS)
@@ -1587,7 +1778,7 @@ Page({
     if (!p.kier) return false
     this.palec = null
     this.zjazd = Date.now()
-    this.gestSystemowy(p.kier, 'palec')
+    this.pilnuj('gest', () => this.gestSystemowy(p.kier, 'palec'))
     return true
   },
 
@@ -1621,7 +1812,7 @@ Page({
           if (this.poGescie()) return
           this.palec = null
           this.dotyk()
-          onClick()
+          this.pilnuj('przycisk ' + (widget.props.text || ''), onClick)
         }
       }, props)
     )
@@ -1753,7 +1944,10 @@ Page({
     w.loadBg = this.stworz(hmUI.widget.FILL_RECT, {
       x: px(140), y: px(342), w: px(200), h: px(44), radius: px(22), color: SIDE_COLOR
     })
-    w.load = this.text(140, 342, 200, 44, 21, FG, hmUI.text_style.NONE)
+    // ELLIPSIS, nie NONE: NONE znaczy na zegarku "przewijaj, gdy się nie
+    // mieści", i napis z ciężarem hantli jeździł w prawo i w lewo przez całą
+    // serię. Żeby przy okazji nic nie ucinać, dobieramy pismo - [paintLoad].
+    w.load = this.text(140, 342, LOAD_W, 44, LOAD_SIZES[0], FG, hmUI.text_style.ELLIPSIS)
     w.exPos = this.text(140, 396, 200, 22, 14, DIM, hmUI.text_style.NONE)
 
     // Strzałki na bokach tarczy, a nie na dole: kciuk sięga tam bez celowania,
@@ -1820,7 +2014,7 @@ Page({
    */
   planujBudowe() {
     if (this.budowaTimer) return
-    this.budowaTimer = setTimeout(() => {
+    this.budowaTimer = this.zegar('budowa', () => {
       this.budowaTimer = null
       const z = this.zbudowane || {}
       const co = BUDOWA_W_CISZY.filter((v) => !z[v])[0]
@@ -2206,7 +2400,7 @@ Page({
     if (!btn) return
     if (this.flashTimer) clearTimeout(this.flashTimer)
     this.setBtn(btn, { normal_color: color })
-    this.flashTimer = setTimeout(() => {
+    this.flashTimer = this.zegar('blysk', () => {
       this.flashTimer = null
       this.setBtn(btn, { normal_color: 0x000000 })
     }, ms)
@@ -2635,7 +2829,7 @@ Page({
 
   /** Łuk - tylko gdy coś się zmienia, jak każdy inny zapis do widgetu. */
   luk(arc, start, end, color) {
-    // Ćwierć stopnia, nie cały: przy całych stopniach łuk przerwy szedł
+    // Pół stopnia, nie cały: przy całych stopniach łuk przerwy szedł
     // widocznymi skokami. Porównanie niżej dalej odcina zapisy bez zmiany.
     const s = Math.round(start / LUK_KROK_DEG) * LUK_KROK_DEG
     const e = Math.round(end / LUK_KROK_DEG) * LUK_KROK_DEG
@@ -2649,9 +2843,9 @@ Page({
   },
 
   /**
-   * Następny krok łuku przerwy - tak, żeby jeden krok był ćwiercią stopnia.
+   * Następny krok łuku przerwy - tak, żeby jeden krok był połową stopnia.
    *
-   * Przy dwóch minutach to co 83 ms, przy minucie co 66 ms. Zapis jest
+   * Przy dwóch minutach to co 167 ms, przy minucie co 83 ms. Zapis jest
    * jeden i tylko wtedy, gdy kąt naprawdę się zmienił ([luk]). Pod palcem
    * krok przepada: przez chwilę po dotyku łuk stoi, a wątek należy do
    * przycisku - lagi przycisków brały się właśnie z pracy w tle w tej chwili.
@@ -2659,7 +2853,7 @@ Page({
   planujLuk(total) {
     if (this.lukTimer || !(total > 0)) return
     const ms = Math.max(LUK_MIN_MS, Math.min(1000, Math.round((total * 1000 * LUK_KROK_DEG) / 360)))
-    this.lukTimer = setTimeout(() => {
+    this.lukTimer = this.zegar('luk', () => {
       this.lukTimer = null
       if (!this.w || this.state.message || this.state.pauseAsk ||
         this.state.view !== VIEW_SETS || !this.resting()) return
@@ -2681,10 +2875,9 @@ Page({
     if (!w || !w.ring || this.state.view !== VIEW_SETS || this.zakryte()) return
     const ex = this.current()
     if (this.resting()) {
-      // Łuk ubywa po jednym stopniu, na własnym zegarze (patrz [planujLuk]).
+      // Łuk ubywa po pół stopnia, na własnym zegarze (patrz [planujLuk]).
       // Skok co pięć sekund dawał cięcia po 15 stopni, a co sekundę -
-      // po 3, wciąż widoczne jako ucinanie. Stopień to kilka pikseli na
-      // krawędzi tarczy i oko bierze to już za ruch ciągły.
+      // po 3, wciąż widoczne jako ucinanie.
       const since = this.fazaSek()
       const total = ex && ex.restSec > 0 ? ex.restSec : 0
       // Bez zaplanowanej przerwy łuk stoi pełny - nie ma czego odliczać.
@@ -2752,7 +2945,7 @@ Page({
    */
   zaplanujKoniec() {
     if (this.koniecTimer) clearTimeout(this.koniecTimer)
-    this.koniecTimer = setTimeout(() => this.pokazKoniec(), KONIEC_MS)
+    this.koniecTimer = this.zegar('koniec planu', () => this.pokazKoniec(), KONIEC_MS)
   },
 
   pokazKoniec() {
@@ -2951,10 +3144,9 @@ Page({
     // Ciężar i powtórzenia podpisane, bez surowego "x". To są te same
     // wartości, które pójdą do dziennika po naciśnięciu - czyli to, co
     // ustawiłeś na ekranie obok, a nie zakres z planu.
-    this.setText(
-      w.load,
+    this.paintLoad(
       (ex.hasWeight
-        ? this.num(this.state.weight) + ' ' + ex.unit + ' · '
+        ? this.num(this.state.weight) + ' ' + this.jednostkaKg(ex) + ' · '
         : '') + this.state.reps + ' pow.'
     )
     const list = (this.state.data && this.state.data.exercises) || []
@@ -2966,6 +3158,32 @@ Page({
         : 'seria ' + (done + 1) + ' z ' + ex.sets)
     }
     this.paintClock()
+  },
+
+  /**
+   * Jednostka ciężaru na zegarku: samo "kg".
+   *
+   * Telefon podaje przy hantlach "kg / hantel". Na telefonie jest na to
+   * miejsce, na tarczy nie - a że ciężar jest na jeden hantel, wie każdy,
+   * kto go trzyma.
+   */
+  jednostkaKg(ex) {
+    return String((ex && ex.unit) || 'kg').split(' / ')[0]
+  },
+
+  /** Ciężar i powtórzenia w pigułce - nieruchomo i w całości. */
+  paintLoad(tekst) {
+    const w = this.w.load
+    if (!w || w.tekst === tekst) return
+    w.tekst = tekst
+    // Mierzymy tylko nowy napis: to zapytanie do systemu, a ekran serii
+    // maluje się przy każdym naciśnięciu.
+    const pismo = LOAD_SIZES.filter((r) => this.textWidth(tekst, r) <= LOAD_W)[0] ||
+      LOAD_SIZES[LOAD_SIZES.length - 1]
+    const zmiany = { text: tekst }
+    if (pismo !== (w.pismo || LOAD_SIZES[0])) zmiany.text_size = px(pismo)
+    w.pismo = pismo
+    w.setProperty(hmUI.prop.MORE, zmiany)
   },
 
   /**
@@ -3081,7 +3299,7 @@ Page({
       // to kazde cwiczenie z hantlami na lawce - i animacja w tle zjadala
       // klatki, ktorych potrzebowaly przyciski.
       if (kierunek > 0 || this.state.view !== VIEW_SETS) return
-      this.nameTimer = setTimeout(() => {
+      this.nameTimer = this.zegar('nazwa', () => {
         if (this.nameRun !== bieg) return
         this.slideName(nadmiar, -kierunek)
       }, NAME_HOLD_MS)
@@ -3377,7 +3595,7 @@ Page({
     const ex = this.current()
     if (!ex) return
     this.setText(w.editName, ex.name)
-    this.setText(w.wLabel, ex.hasWeight && ex.unit ? 'CIĘŻAR · ' + String(ex.unit).toUpperCase() : 'CIĘŻAR')
+    this.setText(w.wLabel, ex.hasWeight && ex.unit ? 'CIĘŻAR · ' + this.jednostkaKg(ex).toUpperCase() : 'CIĘŻAR')
     this.setText(w.wValue, ex.hasWeight ? this.num(this.state.weight) : '-')
     this.setText(w.rLabel, 'POWTÓRZENIA')
     this.setText(w.rValue, String(this.state.reps))
@@ -3472,9 +3690,9 @@ Page({
     const n = lista.length
     const slowo = n === 1 ? 'seria' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? 'serie' : 'serii'
     this.setText(w.logSub, n + ' ' + slowo + (ex.hasWeight && ton > 0
-      ? ' · ' + (ton >= 1000 ? this.num(Math.round(ton / 100) / 10) + ' t' : Math.round(ton) + ' ' + ex.unit)
+      ? ' · ' + (ton >= 1000 ? this.num(Math.round(ton / 100) / 10) + ' t' : Math.round(ton) + ' ' + this.jednostkaKg(ex))
       : ''))
-    this.setText(w.logHead[1], ex.hasWeight && ex.unit ? String(ex.unit).toUpperCase() : 'KG')
+    this.setText(w.logHead[1], ex.hasWeight ? this.jednostkaKg(ex).toUpperCase() : 'KG')
     lista.slice(od, od + LOG_ROWS).forEach((e, i) => {
       const c = w.logCells[i]
       this.setText(c[0], String(od + i + 1))
@@ -3534,7 +3752,7 @@ Page({
     if (!fix || !ex) return
     this.setText(w.fixName, ex.name)
     this.setText(w.fixTitle, 'SERIA ' + fix.nr + ' Z ' + this.logRows().length)
-    this.setText(w.fixWLabel, ex.hasWeight && ex.unit ? String(ex.unit).toUpperCase() : 'KG')
+    this.setText(w.fixWLabel, ex.hasWeight ? this.jednostkaKg(ex).toUpperCase() : 'KG')
     this.setText(w.fixWValue, ex.hasWeight ? this.num(fix.weight) : '-')
     this.setText(w.fixRValue, String(fix.reps))
     // Zapas napisany słowem, nie tylko podświetlony. Sam kolor przycisku
@@ -3558,7 +3776,7 @@ Page({
     })
     // Pytanie mówi, którą serię zabiera - liczby, nie sam numer.
     this.setText(w.delTitle, 'Usunąć serię ' + fix.nr + '?')
-    this.setText(w.delSub, (ex.hasWeight ? this.num(fix.weight) + ' ' + (ex.unit || 'kg') + ' x ' : '') +
+    this.setText(w.delSub, (ex.hasWeight ? this.num(fix.weight) + ' ' + this.jednostkaKg(ex) + ' x ' : '') +
       fix.reps + ' powt.')
   },
 
@@ -4547,7 +4765,7 @@ Page({
    */
   scheduleDrain(za) {
     if (this.draining || this.drainTimer) return
-    this.drainTimer = setTimeout(() => {
+    this.drainTimer = this.zegar('wysylka', () => {
       this.drainTimer = null
       this.drain()
     }, za || 0)
@@ -4687,6 +4905,7 @@ Page({
     this.remember()
     this.drainWait = 0
     this.setOffline(false)
+    this.planujSlady()
 
     const ostatnie = zalatwione[zalatwione.length - 1]
     const dalej = () => {
@@ -4905,6 +5124,7 @@ Page({
         const data = (reply && reply.data) || reply || {}
         // Awaria po drodze to to samo co brak odpowiedzi - z jej powodem.
         if (data.retry) throw this.awaria(data)
+        this.planujSlady()
         // Odpowiedź dotyczy treningu, którego już nie ma.
         if (this.bierzBieg() !== bieg) return
 

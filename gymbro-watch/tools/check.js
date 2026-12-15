@@ -201,6 +201,10 @@ function makePhone() {
     done: {},
     log: [],
     polecenia: [],
+    // Slady po zniknieciu aplikacji - jak awarie.txt. Telefon sprzed tej
+    // zmiany nie zna sciezki i odmawia.
+    slady: [],
+    bezSladow: false,
     seen: {},
     localIds: {},
     starty: [],
@@ -367,6 +371,13 @@ function makePhone() {
       return 0
     },
     request(req) {
+      if (req.method === 'TRACE') {
+        if (phone.bezSladow) return { error: 'nieznana sciezka', reject: true }
+        const t = req.params.text
+        // Jak slad() w WatchApi: ponowiony po zgubionej odpowiedzi - raz.
+        if (phone.slady[phone.slady.length - 1] !== t) phone.slady.push(t)
+        return { ok: true }
+      }
       if (req.method === 'BATCH') {
         if (phone.starePaczki) return { error: 'nieznana sciezka', reject: true }
         phone.paczki += 1
@@ -562,6 +573,68 @@ function makePhone() {
 // ---- Ładowanie strony -----------------------------------------------------
 
 /**
+ * Prawdziwy `shared/message.js` na zaślepce Bluetooth.
+ *
+ * Reszta harnessu podstawia gotowy `messageBuilder`, więc nasłuchy zostające
+ * po nieudanych żądaniach nie były nigdzie widoczne.
+ */
+function loadMessage() {
+  const czytaj = (plik) => fs.readFileSync(path.join(__dirname, '..', 'shared', plik), 'utf8')
+    .replace(/^import.*$/gm, '').replace(/^export /gm, '')
+  const zegary = []
+  class Szyna {
+    constructor() { this.map = new Map() }
+    on(t, cb) { this.map.has(t) ? this.map.get(t).push(cb) : this.map.set(t, [cb]) }
+    off(t, cb) {
+      if (!cb) { this.map.delete(t); return }
+      const i = (this.map.get(t) || []).indexOf(cb)
+      if (i >= 0) this.map.get(t).splice(i, 1)
+    }
+    emit(t, ...a) { for (const cb of this.map.get(t) || []) cb(...a) }
+  }
+  const cicho = () => {}
+  const Logger = { getLogger: () => ({ debug: cicho, warn: cicho, error: cicho, log: cicho }) }
+  const body = czytaj('data.js') + czytaj('defer.js') + czytaj('message.js') + '\n;return { MessageBuilder, json2buf }'
+  // eslint-disable-next-line no-new-func
+  const m = new Function('EventBus', 'Logger', 'Buffer', 'setTimeout', 'clearTimeout', '__ZEPPOS__', body)(
+    Szyna, Logger, Buffer,
+    (fn, ms) => zegary.push({ fn: fn, ms: ms, zywy: true }),
+    (id) => { if (zegary[id - 1]) zegary[id - 1].zywy = false },
+    true
+  )
+  const most = { tryb: 'ok' }
+  let odbierz = null
+  const ramka = (type, payload) => most.builder.buildBin({
+    flag: 1, version: 1, type: type, port1: 20, port2: 77, appId: 1, extra: 0, payload: payload
+  })
+  const ble = {
+    createConnect(cb) { odbierz = cb },
+    disConnect() {},
+    send(buf) {
+      if (most.tryb === 'zerwany') return false
+      const b = Buffer.from(buf)
+      if (b.readUInt16LE(2) === 1) {
+        setImmediate(() => odbierz(0, ramka(1, Buffer.from([1]))))
+        return true
+      }
+      if (most.tryb === 'glucha') return true
+      const p = most.builder.readPayload(b.subarray(16))
+      const tresc = m.json2buf({ ok: true })
+      const odp = most.builder.buildPayload({
+        traceId: p.traceId, spanId: 1, seqId: 1, totalLength: tresc.length,
+        type: 2, opCode: 1, payload: tresc, contentType: 2, dataType: 2
+      })
+      setImmediate(() => odbierz(0, ramka(4, odp)))
+      return true
+    }
+  }
+  most.builder = new m.MessageBuilder({ appId: 1, appDevicePort: 20, appSidePort: 0, ble: ble })
+  most.nasluchy = () => ['response', 'error'].reduce((n, t) => n + (most.builder.map.get(t) || []).length, 0)
+  most.budziki = () => zegary.filter((z) => z.zywy).forEach((z) => { z.zywy = false; z.fn() })
+  return most
+}
+
+/**
  * Usługa towarzysząca z `app-side/index.js`, z zaślepkami pod Zepp OS.
  *
  * Reszta harnessu zaczyna udawać telefon dopiero za mostem: `messageBuilder`
@@ -733,6 +806,12 @@ function loadPage(phone) {
   run.apply(null, values)
 
   if (!captured) throw new Error('Page() nie zostało wywołane')
+  // Strona lapie wyjatki, zeby trening szedl dalej ([pilnuj]). Scenariusz ma
+  // je widziec jak dotad - inaczej prawdziwy blad przeszedlby tu po cichu.
+  if (captured.zanotujBlad) {
+    handlers.prawdziwyBlad = captured.zanotujBlad
+    captured.zanotujBlad = (gdzie, e) => { throw e }
+  }
   captured.onInit()
   return { page: captured, handlers: handlers }
 }
@@ -1320,13 +1399,14 @@ async function main() {
       page.paintClock()
       ok('luk przerwy rusza sie co sekunde', page.w.ring[1].attrs.start_angle > poSekundzie,
         poSekundzie + ' -> ' + page.w.ring[1].attrs.start_angle)
-      // Miedzy tyknieciami luk ubywa sam, po cwierc stopnia - co sekunde
-      // bylo widac ucinanie o 3 stopnie, a co stopien wciaz skoki.
+      // Miedzy tyknieciami luk ubywa sam, po pol stopnia - co sekunde
+      // bylo widac ucinanie o 3 stopnie, a co stopien wciaz skoki. Cwierc
+      // stopnia to bylo 26 tysiecy zapisow na godzine treningu.
       {
         const ex = page.current()
-        const krokMs = Math.max(66, Math.min(1000, Math.round(ex.restSec * 1000 * 0.25 / 360)))
+        const krokMs = Math.max(66, Math.min(1000, Math.round(ex.restSec * 1000 * 0.5 / 360)))
         const zegar = handlers.zegary.filter((z) => z.zywy && z.ms === krokMs)
-        ok('luk ma wlasny zegar na cwierc stopnia', zegar.length === 1,
+        ok('luk ma wlasny zegar na pol stopnia', zegar.length === 1,
           'krok ' + krokMs + ' ms, zegarow ' + zegar.length)
         page.ostatniDotyk = 0
         const przedKrokiem = page.w.ring[1].attrs.start_angle
@@ -1334,7 +1414,7 @@ async function main() {
         jump(krokMs)
         zegar.forEach((z) => { z.zywy = false; z.fn() })
         const o = page.w.ring[1].attrs.start_angle - przedKrokiem
-        ok('krok luku to cwierc stopnia', o > 0 && o <= 0.5, przedKrokiem + ' -> ' + page.w.ring[1].attrs.start_angle)
+        ok('krok luku to pol stopnia', o > 0 && o <= 1, przedKrokiem + ' -> ' + page.w.ring[1].attrs.start_angle)
         ok('jeden krok - jeden zapis', (page.w.ring[1].writes || 0) - zapisy0 === 1,
           String((page.w.ring[1].writes || 0) - zapisy0))
         // Pod palcem krok przepada, a zegar czeka na nastepny.
@@ -4935,6 +5015,298 @@ async function main() {
     zgas(q, h)
   }
 
+  section('Jednostka bez hantla i napis, ktory stoi')
+  // Zgloszone 10.12: napis "26.8 kg / hantel · 8 pow." jezdzil w prawo
+  // i w lewo. text_style.NONE znaczy na zegarku "przewijaj za dlugi tekst".
+  {
+    const r = await swieza()
+    const q = r.page
+    const h = r.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    await suszW(q, h)
+    q.state.data.exercises.forEach((e) => { e.unit = 'kg / hantel' })
+    q.state.weight = 26.8
+    q.state.reps = 8
+    await seriaW(q)
+    q.setRir(1)
+    jump(3000)
+    q.press()
+    const napis = () => q.w.load.attrs.text
+    ok('ekran serii: samo kg', /^26\.8 kg · \d+ pow\.$/.test(napis()), napis())
+    ok('pole sie nie przewija', q.w.load.attrs.text_style === hmUI.text_style.ELLIPSIS, q.w.load.attrs.text_style)
+    ok('zwykly napis duzym pismem', q.w.load.attrs.text_size === 21, String(q.w.load.attrs.text_size))
+    q.showView(VIEW.EDIT)
+    ok('edycja: samo KG', q.w.wLabel.attrs.text === 'CIĘŻAR · KG', q.w.wLabel.attrs.text)
+    q.showView(VIEW.LOG)
+    ok('dziennik: samo KG w naglowku', q.w.logHead[1].attrs.text === 'KG', q.w.logHead[1].attrs.text)
+    ok('dziennik: samo kg w sumie', !/hantel/.test(q.w.logSub.attrs.text), q.w.logSub.attrs.text)
+    q.w.logRows[0].onClick({})
+    ok('poprawka: samo KG', q.state.view === VIEW.FIX && q.w.fixWLabel.attrs.text === 'KG', q.w.fixWLabel.attrs.text)
+    ok('pytanie o skasowanie: samo kg', /^26\.8 kg x 8 powt\.$/.test(q.w.delSub.attrs.text), q.w.delSub.attrs.text)
+    // Najdluzszy napis, z miara i bez niej: mniejsze pismo zamiast ucinania.
+    q.showView(VIEW.SETS)
+    const mierz = hmUI.getTextLayout
+    hmUI.getTextLayout = (t, o) => ({ width: Math.ceil(String(t).length * o.text_size * 0.55), height: 30 })
+    q.state.weight = 999.75
+    q.state.reps = 99
+    q.paintSets()
+    ok('najdluzszy napis w calosci', napis() === '999.75 kg · 99 pow.' &&
+      q.textWidth(napis(), q.w.load.attrs.text_size) <= 200, napis() + ' pismo ' + q.w.load.attrs.text_size)
+    ok('mniejszym pismem', q.w.load.attrs.text_size === 18, String(q.w.load.attrs.text_size))
+    const pisane = q.w.load.writes
+    q.paintSets()
+    ok('ten sam napis nie pisze drugi raz', q.w.load.writes === pisane)
+    q.state.weight = 80
+    q.state.reps = 8
+    q.paintSets()
+    ok('krotki wraca do duzego pisma', q.w.load.attrs.text_size === 21, String(q.w.load.attrs.text_size))
+    hmUI.getTextLayout = mierz
+    hmUI.brakPomiaru = true
+    q.state.weight = 999.75
+    q.state.reps = 99
+    q.paintSets()
+    ok('bez pomiaru tez sie miesci', q.textWidth(napis(), q.w.load.attrs.text_size) <= 200)
+    hmUI.brakPomiaru = false
+    zgas(q, h)
+  }
+
+  section('Luk przerwy: pol stopnia, polowa krokow')
+  {
+    const r = await swieza()
+    const q = r.page
+    const h = r.handlers
+    q.startUnit(0)
+    await flush(); await flush()
+    q.current().restSec = 180
+    jump(3000)
+    q.state.phase = 'set'
+    q.press()
+    q.setRir(1)
+    q.ostatniDotyk = 0
+    let kroki = 0
+    for (let i = 0; i < 2000; i++) {
+      const z = q.lukTimer ? h.zegary[q.lukTimer - 1] : null
+      if (!z || !z.zywy) break
+      jump(z.ms)
+      z.zywy = false
+      z.fn()
+      kroki++
+    }
+    ok('przerwa 180 s to najwyzej 720 krokow', kroki > 600 && kroki <= 720, kroki + ' krokow')
+    ok('luk konczy na dwunastej', q.w.ring[1].attrs.end_angle === 270 && !q.w.ring[1].visible,
+      JSON.stringify(q.w.ring[1].luk))
+    zgas(q, h)
+  }
+
+  section('Nasluchy po zadaniu')
+  // Zmierzone 10.12: 50 zadan bez odpowiedzi zostawialo 50 nasluchow,
+  // a 50 nieudanych wyslan - 100.
+  {
+    const m = loadMessage()
+    m.builder.connect()
+    await flush(); await flush()
+    const odp = await m.builder.request({ method: 'SET' })
+    ok('udane zadanie dostaje odpowiedz', !!odp && odp.ok === true, JSON.stringify(odp))
+    ok('i nie zostawia nasluchow', m.nasluchy() === 0, String(m.nasluchy()))
+    m.budziki()
+    m.tryb = 'glucha'
+    let odrzucone = 0
+    for (let i = 0; i < 50; i++) m.builder.request({ i: i }).catch(() => { odrzucone++ })
+    await flush()
+    m.budziki()
+    await flush()
+    ok('50 bez odpowiedzi - wszystkie odrzucone', odrzucone === 50, String(odrzucone))
+    ok('i zero nasluchow', m.nasluchy() === 0, String(m.nasluchy()))
+    m.tryb = 'zerwany'
+    odrzucone = 0
+    for (let i = 0; i < 50; i++) await m.builder.request({ i: i }).catch(() => { odrzucone++ })
+    ok('50 nieudanych wyslan - wszystkie odrzucone', odrzucone === 50, String(odrzucone))
+    ok('tez zero nasluchow', m.nasluchy() === 0, String(m.nasluchy()))
+    // Blad polaczenia odrzuca wszystkie czekajace, nie co drugie.
+    m.tryb = 'glucha'
+    odrzucone = 0
+    for (let i = 0; i < 4; i++) m.builder.request({ i: i }).catch(() => { odrzucone++ })
+    await flush()
+    m.builder.emit('error', new Error('zerwane'))
+    await flush()
+    ok('blad odrzuca kazde czekajace zadanie', odrzucone === 4, String(odrzucone))
+    m.budziki()
+    ok('i po nim zero nasluchow', m.nasluchy() === 0, String(m.nasluchy()))
+  }
+
+  section('Slad po awarii')
+  // 9.12 aplikacja zniknela w srodku przysiadow i nie zostalo po tym nic.
+  {
+    // Chwila ciszy: zapis stanu i wysylka sladu, kazde na swoim zegarze.
+    const cisza2 = async (q, h) => {
+      for (let i = 0; i < 6; i++) {
+        jump(1600)
+        h.zegary.filter((z) => z.zywy && (z.ms === 350 || z.ms === 1500)).forEach((z) => { z.zywy = false; z.fn() })
+        await flush(); await flush()
+        await suszW(q, h)
+      }
+    }
+    const wTreningu = async () => {
+      const r = await swieza()
+      phone.slady = []
+      r.page.startUnit(0)
+      await flush(); await flush()
+      await suszW(r.page, r.handlers)
+      await seriaW(r.page)
+      await cisza2(r.page, r.handlers)
+      return r
+    }
+    const wstan = async () => {
+      const r = loadPage(phone)
+      r.page.build()
+      await flush(); await flush(); await flush()
+      return r
+    }
+
+    let r = await wTreningu()
+    ok('zwykly start nie zostawia sladu', phone.slady.length === 0, phone.slady.join(' / '))
+    jump(67 * 60000)
+    r.page.rememberNow()
+    zgas(r.page, r.handlers)
+    jump(4000)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('ubicie bez pozegnania to jeden wpis', phone.slady.length === 1, phone.slady.join(' / '))
+    const wpis = phone.slady[0] || ''
+    ok('wpis mowi: awaria', /^awaria, /.test(wpis), wpis)
+    ok('z czasem pracy', /chodziła 6[78] min/.test(wpis), wpis)
+    ok('z ekranem, faza i cwiczeniem', /ekran serie, przerwa, ćwiczenie 1 z 3/.test(wpis), wpis)
+    ok('i bez klawisza', /bez klawisza$/.test(wpis), wpis)
+    ok('wpis znika z zegarka po dotarciu', JSON.parse(LocalStorage.dane['gymbro-trace']).lista.length === 0)
+    ok('trening trwa dalej', r.page.state.view === VIEW.SETS && wpisyEx(r.page, 1).length === 1)
+
+    // Druga awaria pod rzad to drugi wpis, nie powtorka pierwszego.
+    zgas(r.page, r.handlers)
+    jump(5000)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('druga awaria to drugi wpis', phone.slady.length === 2 && phone.slady[0] !== phone.slady[1],
+      phone.slady.join(' / '))
+
+    // Pozegnanie ([onDestroy]) to wyjscie.
+    r.page.onDestroy()
+    zgas(r.page, r.handlers)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('zamkniecie strony to wyjscie', /^wyjście, /.test(phone.slady[2] || ''), phone.slady[2])
+    zgas(r.page, r.handlers)
+
+    section('Wyjscie klawiszem domowym')
+    r = await wTreningu()
+    LICZNIK.klucze = {}
+    const oddany = r.handlers.key(KEY_HOME, 'press')
+    r.handlers.key(KEY_HOME, KEY_EVENT_CLICK)
+    ok('klawisz domowy dalej idzie do systemu', oddany === false)
+    ok('i zapisuje sie od razu, raz', LICZNIK.klucze['session'] === 1, JSON.stringify(LICZNIK.klucze))
+    // System ubija bez onDestroy - zostaje tylko zapis z klawisza.
+    zgas(r.page, r.handlers)
+    jump(20000)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('to wyjscie, nie awaria', phone.slady.length === 1 && /^wyjście, .*klawisz domowy$/.test(phone.slady[0]),
+      phone.slady.join(' / '))
+    // Klawisz domowy sprzed pol godziny nie tlumaczy awarii.
+    r.handlers.key(KEY_HOME, KEY_EVENT_CLICK)
+    jump(30 * 60000)
+    r.page.rememberNow()
+    zgas(r.page, r.handlers)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('dawny klawisz domowy nie tlumaczy awarii', /^awaria, /.test(phone.slady[1] || ''), phone.slady[1])
+    zgas(r.page, r.handlers)
+
+    section('Bez treningu nie ma sladu')
+    r = await wTreningu()
+    r.page.finishWorkout()
+    await flush(); await flush()
+    await suszW(r.page, r.handlers)
+    zgas(r.page, r.handlers)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('po zakonczonym treningu cisza', phone.slady.length === 0, phone.slady.join(' / '))
+    zgas(r.page, r.handlers)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('na wyborze jednostki cisza', phone.slady.length === 0 && r.page.state.view === VIEW.START,
+      phone.slady.join(' / '))
+    zgas(r.page, r.handlers)
+
+    section('Slad bez lacznosci i na starym telefonie')
+    r = await wTreningu()
+    zgas(r.page, r.handlers)
+    phone.mostPadl = true
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    await seriaW(r.page)
+    ok('bez lacznosci wpis czeka w zegarku', phone.slady.length === 0 &&
+      JSON.parse(LocalStorage.dane['gymbro-trace']).lista.length === 1)
+    ok('i nie siedzi w kolejce treningu', !(r.page.state.outbox || []).some((x) => x.m === 'TRACE'), kolejka(r.page))
+    phone.mostPadl = false
+    for (let i = 0; i < 4; i++) {
+      r.handlers.zegary.filter((z) => z.zywy && z.ms >= 5000).forEach((z) => { z.zywy = false; z.fn() })
+      await flush(); await flush()
+      await cisza2(r.page, r.handlers)
+    }
+    ok('po powrocie dojezdza raz', phone.slady.length === 1, phone.slady.join(' / '))
+    ok('serie bez zmian', wpisyEx(r.page, 1).length === 2 && (phone.wpisy[1] || []).length === 2,
+      wpisyEx(r.page, 1).length + ' / ' + (phone.wpisy[1] || []).length)
+    phone.bezSladow = true
+    zgas(r.page, r.handlers)
+    r = await wstan()
+    await cisza2(r.page, r.handlers)
+    ok('stary telefon: wpis znika, a nie wraca w kolko', JSON.parse(LocalStorage.dane['gymbro-trace']).lista.length === 0)
+    ok('i nie jest odmowa treningu', !r.page.state.odrzucone, String(r.page.state.odrzucone))
+    phone.bezSladow = false
+    zgas(r.page, r.handlers)
+
+    section('Wyjatek nie przerywa treningu')
+    r = await wTreningu()
+    const q = r.page
+    const h = r.handlers
+    q.zanotujBlad = h.prawdziwyBlad
+    const wybuch = (co) => () => { throw new Error('proba ' + co) }
+    const bezWyjatku = (fn) => { try { return [true, fn()] } catch (e) { return [false, e.message] } }
+    const podmien = (nazwaM, co, fn) => {
+      const stara = q[nazwaM]
+      q[nazwaM] = wybuch(co)
+      const w = bezWyjatku(fn)
+      q[nazwaM] = stara
+      return w
+    }
+    jump(1000)
+    let w = podmien('paintWallClock', 'zegar', () => {
+      for (let i = 0; i < 3; i++) {
+        const z = h.zegary[q.clockTimer - 1]
+        z.zywy = false
+        z.fn()
+      }
+    })
+    ok('zegar przezywa i tyka dalej', w[0] && h.zegary[q.clockTimer - 1].zywy, String(w[1]))
+    w = podmien('showView', 'gest', () => h.gesture(GESTURE_LEFT))
+    ok('gest po bledzie nie idzie do systemu', w[0] && w[1] === true, String(w[1]))
+    w = podmien('sideButton', 'klawisz', () => h.key(KEY_SHORTCUT, KEY_EVENT_CLICK))
+    ok('klawisz po bledzie nie idzie do systemu', w[0] && w[1] === true, String(w[1]))
+    jump(1000)
+    w = podmien('move', 'przycisk', () => q.w.next.onClick())
+    ok('przycisk przezywa', w[0], String(w[1]))
+    const bledy = JSON.parse(LocalStorage.dane['gymbro-trace']).lista
+    ok('kazdy blad zapisany raz, z miejscem i trescia', bledy.length === 4 &&
+      ['zegar: proba zegar', 'gest: proba gest', 'klawisz: proba klawisz', 'przycisk ›: proba przycisk']
+        .every((t) => bledy.some((b) => b.indexOf(t) > 0)), bledy.join(' / '))
+    ok('wpis miesci sie w limicie', bledy.every((b) => b.length <= 500))
+    await seriaW(q)
+    await cisza2(q, h)
+    ok('trening idzie dalej', (phone.wpisy[1] || []).length === 2, JSON.stringify(phone.wpisy[1]))
+    ok('bledy dojechaly na telefon', phone.slady.length === 4, String(phone.slady.length))
+    zgas(q, h)
+  }
+
   section('Most do telefonu przekazuje parametry')
   // Zgloszone 02.11: podany zapas wracal jako "nie podano". Dwa polecenia
   // siegaly w usludze towarzyszacej po gola nazwe `params` zamiast
@@ -4954,7 +5326,8 @@ async function main() {
     ['PAUSE', { sid: '101', cid: 'c7' }],
     ['RESUME', { sid: '101', cid: 'c8' }],
     ['FINISH', { endedAt: 123456, sid: '101', cid: 'c9' }],
-    ['BATCH', { lite: 1, items: [{ m: 'SET', p: { exerciseId: 1, cid: 'c10' } }] }]
+    ['BATCH', { lite: 1, items: [{ m: 'SET', p: { exerciseId: 1, cid: 'c10' } }] }],
+    ['TRACE', { text: 'awaria, chodziła 67 min' }]
   ]
   for (let i = 0; i < polecenia.length; i++) {
     const metoda = polecenia[i][0]

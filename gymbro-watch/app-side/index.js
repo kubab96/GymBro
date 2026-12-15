@@ -119,6 +119,10 @@ const handle = async (ctx, request) => {
       case 'BATCH':
         data = await call('/batch', 'POST', request.params)
         break
+      // Slad po zniknieciu aplikacji z zegarka - do awarie.txt na telefonie.
+      case 'TRACE':
+        data = await call('/trace', 'POST', request.params)
+        break
       default:
         data = { error: 'nieznane zadanie' }
     }

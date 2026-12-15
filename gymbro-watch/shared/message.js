@@ -925,9 +925,21 @@ export class MessageBuilder extends EventBus {
       const defer = Deferred()
       opts = Object.assign(defaultOpts, opts)
 
-      const error = (error) => {
-        this.off('error', error)
-        defer.reject(error)
+      // Oba nasluchy zadania znikaja razem, jak sie ono skonczy. Dotad nasluch
+      // bledu zostawal po kazdym zadaniu bez odpowiedzi (parametr przeslanial
+      // tu nazwe funkcji, wiec off() szukal bledu zamiast nasluchu), a po
+      // nieudanym wyslaniu zostawaly oba - z telefonem poza zasiegiem przez
+      // cala godzine treningu, co kilkanascie sekund.
+      const sprzataj = () => {
+        this.off('response', transact)
+        this.off('error', blad)
+      }
+
+      const blad = (powod) => {
+        defer.reject(powod)
+        // Po rozeslaniu bledu, nie w jego trakcie: wyjecie nasluchu z listy,
+        // po ktorej emit wlasnie idzie, pomijalo nastepne czekajace zadanie.
+        setTimeout(sprzataj, 0)
       }
 
       const transact = ({ traceId, payload, dataType }) => {
@@ -952,38 +964,42 @@ export class MessageBuilder extends EventBus {
           DEBUG && logger.debug('request id=>%d payload=>%j', requestId, data)
           DEBUG && logger.debug('response id=>%d payload=>%j', requestId, result)
 
-          this.off('response', transact)
-          this.off('error', error)
+          sprzataj()
           defer.resolve(result)
         }
       }
 
       this.on('response', transact)
-      this.on('error', error)
-      if (Buffer.isBuffer(data)) {
-        this.sendBuf({
-          requestId,
-          buf: data,
-          type: MessagePayloadType.Request,
-          contentType: MessagePayloadDataTypeOp.BIN,
-          dataType: getDataType(opts.dataType)
-        })
-      } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-        this.sendBuf({
-          requestId,
-          buf: Buffer.from(data),
-          type: MessagePayloadType.Request,
-          contentType: MessagePayloadDataTypeOp.BIN,
-          dataType: getDataType(opts.dataType)
-        })
-      } else {
-        this.sendJson({
-          requestId,
-          json: data,
-          type: MessagePayloadType.Request,
-          contentType: MessagePayloadDataTypeOp.JSON,
-          dataType: getDataType(opts.dataType)
-        })
+      this.on('error', blad)
+      try {
+        if (Buffer.isBuffer(data)) {
+          this.sendBuf({
+            requestId,
+            buf: data,
+            type: MessagePayloadType.Request,
+            contentType: MessagePayloadDataTypeOp.BIN,
+            dataType: getDataType(opts.dataType)
+          })
+        } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+          this.sendBuf({
+            requestId,
+            buf: Buffer.from(data),
+            type: MessagePayloadType.Request,
+            contentType: MessagePayloadDataTypeOp.BIN,
+            dataType: getDataType(opts.dataType)
+          })
+        } else {
+          this.sendJson({
+            requestId,
+            json: data,
+            type: MessagePayloadType.Request,
+            contentType: MessagePayloadDataTypeOp.JSON,
+            dataType: getDataType(opts.dataType)
+          })
+        }
+      } catch (e) {
+        sprzataj()
+        throw e
       }
 
       let hasReturned = false
@@ -995,7 +1011,7 @@ export class MessageBuilder extends EventBus {
           }
 
           DEBUG && logger.error(`request timeout in ${opts.timeout}ms error=> %d data=> %j`, requestId, data)
-          this.off('response', transact)
+          sprzataj()
 
           reject(Error(`Timed out in ${opts.timeout}ms.`))
         }),
