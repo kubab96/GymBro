@@ -165,3 +165,4 @@ TAK, zegarek: „kg / hantel" → „kg" (ekran serii, edycja, dziennik, poprawk
 | 2026-12-15 | /commit | reviewer: APPROVED, bez uwag blokujących; K2, K4 i K6 niesprawdzone na zegarku, nieodhaczone |
 | 2026-12-15 | /commit | uwagi na później: zwykłe wyjścia mogą wypchnąć „awarię" z limitu 10 wpisów; po restarcie pilota ten sam wpis może dojść dwa razy |
 | 2026-12-15 | /commit | GymBro: `ce95f81` |
+| 2026-12-15 | /commit | gymbro-watch: `297b248` |

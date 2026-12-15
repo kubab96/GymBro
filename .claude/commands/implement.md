@@ -17,14 +17,17 @@ Spec: $ARGUMENTS
 5. **Realizuj krok po kroku według sekcji 4.** Po każdym kroku krótko: co zrobione, jakie pliki. Cząstki można zlecić subagentowi, ale całość prowadzisz sam. Testy JVM po polsku w odwrotnych apostrofach; komentarze po polsku, o tym dlaczego.
 6. **Na bieżąco** aktualizuj sekcję 9 (pliki) i 13 (dziennik).
 
-## Postój: zmiana w bazie (sekcja 6 = TAK)
+## Migracja na telefonie: zmiana w bazie (sekcja 6 = TAK)
 
 1. Napisz migrację według konwencji `GymBro/app/src/main/java/pl/gymbro/data/Schema.kt`: podbij `VERSION`, dopisz `Vn_STATEMENTS`, gałąź w `onUpgrade`, a gdy tabela ma powstać też na świeżej instalacji - wywołanie w `onCreate` i nazwę listy w `LISTY` w `GymBro/tools/schemat.sh`. Ciężary przez `roundKg` (`data/Kg.kt`).
-2. **Zatrzymaj się.** Wypisz człowiekowi:
-   - co przejrzeć: diff `Schema.kt` (listy, gałąź w `onUpgrade`, `onCreate`) i `schemat.sh`
-   - co zrobić: kopia bazy z telefonu do `GymBro/kopie/` **przed** instalacją; `GymBro/tools/gr.sh :app:assembleDebug`; `adb install -r GymBro/app/build/outputs/apk/debug/app-debug.apk` i otwarcie aplikacji (migracja nakłada się przy pierwszym otwarciu bazy); kopia **po** migracji do `GymBro/kopie/`; `GymBro/tools/schemat.sh GymBro/kopie/<kopia-po-migracji>.db`
-3. Nie pisz kodu na nowych kolumnach przed potwierdzeniem. Nie zgaduj nazw kolumn. Nie instaluj APK na telefonie sam.
-4. Po potwierdzeniu: `git diff` - czy w zmianach nie ma nic spoza migracji.
+2. **Załóż migrację na telefonie sam**, bez pytania - użytkownik podłącza telefon, resztę robisz ty. Telefonu nie ma w `adb devices` → powiedz to wprost, poproś o podłączenie i stop. `adb` i `sqlite3` leżą w `$LOCALAPPDATA/Android/Sdk/platform-tools/`, nie ma ich w PATH. Po kolei:
+   - próba migracji na duplikacie najświeższej kopii z `GymBro/kopie/`, testy, `GymBro/tools/gr.sh :app:assembleDebug`
+   - czy nie trwa trening (`session.ended_at IS NULL`) - trwa → stop i powiedz
+   - `adb shell am force-stop pl.gymbro`, kopia bazy razem z `-journal` do `GymBro/kopie/gymbro-<data>-przed-<co>.db`; `PRAGMA integrity_check` i liczba wierszy. Bez sprawdzonej kopii nie instaluj
+   - `adb install -r GymBro/app/build/outputs/apk/debug/app-debug.apk`, otwarcie aplikacji (migracja nakłada się przy pierwszym otwarciu bazy), `files/awarie.txt`
+   - kopia `...-po-<co>.db`: wersja, te same liczby wierszy, `GymBro/tools/schemat.sh` na niej
+3. Coś się nie zgadza → stop i opis. Nie naprawiaj danych na telefonie i nie wgrywaj kopii z powrotem bez zgody.
+4. Zgadza się → wiersz w dzienniku i dalej według sekcji 4. Nie pisz kodu na nowych kolumnach wcześniej. Nie zgaduj nazw kolumn. `git diff` - czy w zmianach bazy nie ma nic spoza migracji.
 5. Nigdy nie doklejaj zmian do migracji już nałożonej na telefonie (wersja ≤ `VERSION` z telefonu) - poprawka to nowa wersja.
 
 ## Zegarek: kod QR (każda zmiana w `gymbro-watch/`)
