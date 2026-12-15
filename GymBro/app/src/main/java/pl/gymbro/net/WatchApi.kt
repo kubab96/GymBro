@@ -80,6 +80,9 @@ class WatchApi(context: Context) {
     /** Numer serii zalozonej przez biezace polecenie. */
     private var nowaSeria = 0L
 
+    /** Ostatni slad po zniknieciu aplikacji z zegarka - patrz [slad]. */
+    private var ostatniSlad = ""
+
     /**
      * Sesja, do ktorej nalezy polecenie z zegarka.
      *
@@ -167,6 +170,8 @@ class WatchApi(context: Context) {
         val body = runCatching { JSONObject(request.body.ifBlank { "{}" }) }
             .getOrElse { JSONObject() }
         if (request.method == "POST" && request.path == "/batch") return batch(body)
+        // Przed wszystkim, co dotyczy treningu: slad nie zna sesji ani znacznika.
+        if (request.method == "POST" && request.path == "/trace") return slad(body)
         // Lista jednostek ze skrotem: zegarek pyta o nia co dwie minuty na
         // ekranie wyboru, a odpowiedz to kilkanascie kilobajtow przez Bluetooth
         // do rozlozenia w watku palca - prawie zawsze taka sama jak poprzednia.
@@ -178,6 +183,23 @@ class WatchApi(context: Context) {
         potwierdzenie = body.optInt("lite") == 2
         cichy = false
         return wykonaj(request.method, request.path, body).also { odmowa(request.path, body, it) }
+    }
+
+    /**
+     * Slad po zniknieciu aplikacji z zegarka - do pliku awarii.
+     *
+     * Zegarek nie ma logu, ktory daloby sie odczytac po fakcie, wiec mowi
+     * o tym sam przy nastepnym uruchomieniu. Zgubiona odpowiedz konczy sie
+     * ponowieniem tego samego tekstu (niesie godziny, wiec dwa rozne zdarzenia
+     * nie beda rowne) - drugi raz go nie piszemy.
+     */
+    private fun slad(body: JSONObject): LocalServer.Response {
+        val tekst = body.optString("text").replace('\n', ' ').take(SLAD_MAX)
+        if (tekst.isNotBlank() && tekst != ostatniSlad) {
+            ostatniSlad = tekst
+            pl.gymbro.CrashLog.line(app, "zegarek: $tekst")
+        }
+        return LocalServer.Response.ok(JSONObject().put("ok", true).toString())
     }
 
     /**
@@ -953,6 +975,9 @@ class WatchApi(context: Context) {
 
         /** Ile ostatnich znacznikow polecen pamietamy. */
         const val SEEN_MAX = 200
+
+        /** Najdluzszy slad z zegarka, w znakach. */
+        const val SLAD_MAX = 500
 
         /** Kilodżule na kilokalorię - wzór Keytela liczy w kJ. */
         const val KJ_PER_KCAL = 4.184
