@@ -96,8 +96,12 @@ const handle = async (ctx, request) => {
       // samym "bez zmian" zamiast kilkunastu kilobajtow. GET nie niesie ciala,
       // wiec skrot jedzie w adresie.
       case 'UNITS': {
-        const v = request.params && request.params.v
-        data = await call('/units' + (v ? '?v=' + encodeURIComponent(v) : ''), 'GET')
+        const p = request.params || {}
+        const q = []
+        if (p.v) q.push('v=' + encodeURIComponent(p.v))
+        // Zegarek umie liczyc kolejnosc treningow - telefon wysyla ja tylko wtedy.
+        if (p.order) q.push('order=1')
+        data = await call('/units' + (q.length ? '?' + q.join('&') : ''), 'GET')
         break
       }
       case 'START':

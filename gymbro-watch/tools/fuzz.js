@@ -86,6 +86,11 @@ function makePhone() {
     glucha: false, mostPadl: false, gubiOdpowiedz: false, wstrzymane: false, zatrzymane: []
   }
   const now = () => Date.now()
+  // Kolejnosc z powtorka pod rzad: przy A, A sama data ostatniego treningu
+  // nie mowi, ktore A wlasnie zrobiono.
+  P.order = [1, 1, 2, 3]
+  P.orderFrom = now()
+  P.orderStart = 0
   const lastSetAt = (s) => s.sets.length ? Math.max(...s.sets.map((x) => x.doneAt)) : null
   const skasuj = (s) => {
     P.skasowane[s.id] = true
@@ -129,7 +134,24 @@ function makePhone() {
     })
     return out
   }
+  // UnitOrder.place razem z zapytaniem z ProgramRepository.order.
+  P.place = () => {
+    const n = P.order.length
+    let at = P.orderStart
+    const counted = []
+    P.sessions.filter((s) => s.endedAt != null && s.startedAt >= P.orderFrom && s.sets.length)
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .forEach((s) => {
+        if (P.order.indexOf(s.planId) < 0) return
+        counted.push(s.localId || String(s.id))
+        for (let i = 0; i < n; i++) {
+          if (P.order[(at + i) % n] === s.planId) { at = (at + i + 1) % n; return }
+        }
+      })
+    return { pos: at, counted: counted.slice(-30) }
+  }
   P.nextPlanId = () => {
+    if (!STARY_TEL) return P.order[P.place().pos]
     const last = finishedAll()
     let best = null
     Object.keys(PLANY).map(Number).forEach((id) => {
@@ -225,16 +247,27 @@ function makePhone() {
   const stan = () => cichy ? { ok: true } : potw ? P.ack() : P.state(lekki)
   const err = (status, error) => ({ status, body: { error } })
   const ok = (body) => ({ status: 200, body })
-  const unitsJson = () => {
+  const unitsJson = (zKolejnoscia) => {
     const last = finishedAll()
     const next = P.nextPlanId()
-    return {
+    const m = P.place()
+    const ids = STARY_TEL ? Object.keys(PLANY).map(Number)
+      : P.order.map((_, i) => P.order[(m.pos + i) % P.order.length]).filter((id, i, a) => a.indexOf(id) === i)
+    const out = {
       program: 'FBW', hrZones: ZONES, burn: BURN,
-      units: Object.keys(PLANY).map(Number).map((id) => ({
-        id, name: PLANY[id].name, exercises: PLANY[id].items.length, next: id === next,
-        lastDone: last[id] || 0, plan: exJson(states({ planId: id, sets: [] }), false)
-      }))
+      units: ids.map((id) => {
+        const u = {
+          id, name: PLANY[id].name, exercises: PLANY[id].items.length, next: id === next,
+          plan: exJson(states({ planId: id, sets: [] }), false)
+        }
+        if (STARY_TEL) u.lastDone = last[id] || 0
+        return u
+      })
     }
+    if (zKolejnoscia && !STARY_TEL) {
+      Object.assign(out, { order: P.order, pos: m.pos, orderFrom: P.orderFrom, counted: m.counted })
+    }
+    return out
   }
   const skrot = (t) => {
     let x = 0
@@ -382,7 +415,7 @@ function makePhone() {
       return { ok: true }
     }
     if (m === 'UNITS') {
-      const lista = unitsJson()
+      const lista = unitsJson(!!p.order)
       const v = skrot(JSON.stringify(lista))
       if (p.v === v) return { same: true, v }
       return Object.assign(lista, { v })
@@ -419,7 +452,8 @@ const WAGI = [
   [30, 'glowny'], [22, 'dotyk'], [10, 'gest'], [5, 'klawisz'],
   [18, 'chwila'], [8, 'pol-minuty'], [3, 'minuty'], [1, 'godziny'],
   [3, 'restart'], [1, 'ubicie'], [4, 'lacznosc'], [1, 'restart-pilota'],
-  [1, 'zgubiona-odpowiedz'], [3, 'tetno'], [2, 'koniec-na-telefonie'], [2, 'start-na-telefonie']
+  [1, 'zgubiona-odpowiedz'], [3, 'tetno'], [2, 'koniec-na-telefonie'], [2, 'start-na-telefonie'],
+  [1, 'ustaw-nastepny']
 ]
 const SUMA = WAGI.reduce((n, w) => n + w[0], 0)
 
@@ -622,6 +656,12 @@ async function run(seed, krokow) {
         opis += ' plan ' + plan
         break
       }
+      case 'ustaw-nastepny': {
+        phone.orderFrom = Date.now()
+        phone.orderStart = los(0, phone.order.length - 1)
+        opis += ' ' + phone.orderStart
+        break
+      }
     }
     await flush(); await flush()
     stamp()
@@ -657,6 +697,20 @@ async function run(seed, krokow) {
     for (let i = 0; i < 200 && (page.state.outbox || []).length; i++) await uplyw(5000)
     if ((page.state.outbox || []).length) fail('kolejka nie dojechala', JSON.stringify(page.state.outbox.slice(0, 3)))
     if (trwa) oczekiwane.push(trwa)
+    // Kolejnosc treningow: po synchronizacji zegarek wskazuje to samo co telefon.
+    if (!trwa && !bledy.length && !phone.active()) {
+      const przed = page.state.nextUnit
+      page.askUnits()
+      await flush(); await flush(); await flush()
+      const next = phone.nextUnit().name
+      if (page.state.nextUnit !== next) {
+        fail('inna nastepna jednostka niz na telefonie', page.state.nextUnit + ' vs ' + next +
+          ' (przed pytaniem ' + przed + ') ' + JSON.stringify(page.state.konce))
+      }
+      if (!STARY_TEL && (page.state.konce || []).length) {
+        fail('zegarek trzyma policzone zakonczenia', JSON.stringify(page.state.konce))
+      }
+    }
     const sesjaTel = (o) => {
       if (o.localId) return phone.byLocalId(o.localId)
       if (typeof o.sid === 'string' && o.sid[0] === 'w') return phone.byLocalId(o.sid)

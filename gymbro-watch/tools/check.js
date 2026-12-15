@@ -336,8 +336,33 @@ function makePhone() {
       { id: 2, name: 'B - hantle' },
       { id: 3, name: 'C - wyciągi' }
     ],
-    // Jak nextPlanId: najdawniej robiona, pierwsza przy remisie.
+    // Kolejnosc treningow jak UnitOrder w telefonie: { order, pos, from, counted }.
+    // Bez niej zaslepka jest telefonem sprzed tej zmiany - najdawniej robiona,
+    // pierwsza przy remisie.
+    kolejnosc: null,
+    policz(planId, kto) {
+      const k = phone.kolejnosc
+      const n = k.order.length
+      for (let i = 0; i < n; i++) {
+        if (k.order[(k.pos + i) % n] === planId) {
+          k.pos = (k.pos + i + 1) % n
+          k.counted.push(kto)
+          return
+        }
+      }
+    },
+    odNastepnej() {
+      const k = phone.kolejnosc
+      if (!k) return phone.jednostki
+      const n = k.order.length
+      const ids = k.order.map((_, i) => k.order[(k.pos + i) % n]).filter((id, i, a) => a.indexOf(id) === i)
+      return ids.map((id) => phone.jednostki.filter((u) => u.id === id)[0])
+    },
     kolejna() {
+      if (phone.kolejnosc) {
+        const u = phone.odNastepnej()[0]
+        return { id: u.id, name: u.name }
+      }
       let k = phone.jednostki[0]
       phone.jednostki.forEach((u) => { if ((phone.lastDone[u.id] || 0) < (phone.lastDone[k.id] || 0)) k = u })
       return { id: k.id, name: k.name }
@@ -432,12 +457,22 @@ function makePhone() {
             program: 'FBW',
             hrZones: { max: 187, easy: 112, aerobic: 131, tempo: 150, anaerobic: 168 },
             burn: { k0: -6.1, k1: 0.116 },
-            units: phone.jednostki.map((u) => ({
-              id: u.id, name: u.name, exercises: 3,
-              next: u.id === phone.kolejna().id,
-              lastDone: phone.lastDone[u.id] || 0,
-              plan: phone.podglad()
-            }))
+            units: phone.odNastepnej().map((u) => {
+              const j = {
+                id: u.id, name: u.name, exercises: 3,
+                next: u.id === phone.kolejna().id,
+                plan: phone.podglad()
+              }
+              if (!phone.kolejnosc) j.lastDone = phone.lastDone[u.id] || 0
+              return j
+            })
+          }
+          const kol = phone.kolejnosc
+          if (kol && req.params && req.params.order) {
+            lista.order = kol.order.slice()
+            lista.pos = kol.pos
+            lista.orderFrom = kol.from
+            lista.counted = kol.counted.slice()
           }
           // Skrot jak w WatchApi.units: ta sama lista - samo "bez zmian".
           // Telefon sprzed tej zmiany skrotu nie zna i zawsze odsyla calosc.
@@ -553,6 +588,10 @@ function makePhone() {
           phone.active = false
           phone.endedAt = req.params.endedAt || null
           if (phone.planId) phone.lastDone[phone.planId] = Date.now()
+          // Trening bez serii nie przesuwa kolejnosci.
+          if (phone.kolejnosc && Object.keys(phone.wpisy).some((x) => phone.wpisy[x].length)) {
+            phone.policz(phone.planId, phone.lokalny || '101')
+          }
           return { active: false, next: phone.kolejna() }
         case 'PAUSE':
           phone.paused = true
@@ -3643,6 +3682,7 @@ async function main() {
     phone.paused = false
     phone.stany = 0
     phone.lastDone = { 1: 3000, 2: 1000, 3: 2000 }
+    phone.kolejnosc = null
     phone.planId = null
     const r = loadPage(phone)
     r.page.build()
@@ -4554,6 +4594,114 @@ async function main() {
     qf.state.view === VIEW.START)
   phone.bezSkrotu = false
 
+  section('Kolejnosc treningow')
+  // SPEC-003: telefon podaje kolejnosc z powtorkami i miejsce w niej,
+  // a zegarek dolicza swoje zakonczenia, ktorych telefon jeszcze nie zna.
+  {
+    const nazwy = (p) => p.state.units.map((u) => u.name.slice(0, 1)).join('')
+    const zKolejnoscia = async (order, pos) => {
+      const r = await swieza()
+      phone.kolejnosc = { order: order, pos: pos || 0, from: Date.now() - 1000, counted: [] }
+      r.page.askUnits()
+      await flush(); await flush()
+      return r
+    }
+    const trening = async (r, i, zSeria) => {
+      r.page.startUnit(i)
+      await flush(); await flush(); await flush()
+      if (zSeria !== false) await seriaW(r.page)
+      r.page.finishWorkout()
+      await flush(); await flush(); await flush()
+    }
+
+    // K17: cztery jednostki, szesc pozycji - od nastepnej i bez powtorek.
+    phone.jednostki.push({ id: 4, name: 'Push' })
+    let rk = await zKolejnoscia([1, 1, 2, 3, 3, 4], 3)
+    let p = rk.page
+    ok('jednostki od nastepnej, bez powtorek', nazwy(p) === 'CPAB', nazwy(p))
+    ok('nastepna na zielono i tylko ona',
+      p.state.units.map((u) => !!u.next).join() === 'true,false,false,false')
+    phone.jednostki.pop()
+
+    // K18: A, A bez lacznosci. Sama data ostatniego treningu tu nie wystarcza.
+    rk = await zKolejnoscia([1, 1, 2, 3])
+    p = rk.page
+    phone.setGlucha(true)
+    await trening(rk, 0)
+    ok('po pierwszym A dalej A', p.state.units[0].id === 1, nazwy(p))
+    jump(60000)
+    await trening(rk, 0)
+    ok('po drugim A jest B', p.state.units[0].id === 2 && nazwy(p) === 'BCA', nazwy(p))
+    // Ekran zgasl i wrocil bez telefonu - liczone z pamieci.
+    rk = loadPage(phone)
+    p = rk.page
+    p.build()
+    await flush(); await flush(); await flush()
+    // Budzik pytania: dopiero po ciszy telefonu zegarek siega do pamieci.
+    await cichoW(rk.handlers)
+    ok('po restarcie bez telefonu dalej B', !!p.state.units && p.state.units[0].id === 2,
+      JSON.stringify(p.state.konce))
+    phone.setGlucha(false)
+    await suszW(p, rk.handlers)
+    p.askUnits()
+    await flush(); await flush()
+    ok('telefon policzyl to samo', phone.kolejnosc.pos === 2 && p.state.units[0].id === 2,
+      phone.kolejnosc.pos + ' ' + nazwy(p))
+    ok('i zegarek nie trzyma juz swoich zakonczen', p.state.konce.length === 0,
+      JSON.stringify(p.state.konce))
+
+    // Przeskoczona przepada: kolej na A, zrobione B.
+    rk = await zKolejnoscia([1, 2, 3])
+    phone.setGlucha(true)
+    await trening(rk, 1)
+    ok('B zamiast A - nastepne C', rk.page.state.units[0].id === 3, nazwy(rk.page))
+    phone.setGlucha(false)
+
+    // Trening bez serii nie przesuwa niczego (K3).
+    rk = await zKolejnoscia([1, 2, 3])
+    phone.setGlucha(true)
+    await trening(rk, 0, false)
+    ok('pusty trening nie przesuwa', rk.page.state.units[0].id === 1, nazwy(rk.page))
+    phone.setGlucha(false)
+
+    // Telefon policzyl zakonczenie, ale odpowiedz zginela: FINISH czeka dalej,
+    // a lista juz go uwzglednia. Policzone dwa razy dawalo B zamiast A.
+    rk = await zKolejnoscia([1, 1, 2, 3])
+    p = rk.page
+    p.startUnit(0)
+    await flush(); await flush(); await flush()
+    await seriaW(p)
+    await suszW(p, rk.handlers)
+    phone.setGubiOdpowiedz(true)
+    p.finishWorkout()
+    await flush(); await flush(); await flush()
+    phone.setGubiOdpowiedz(false)
+    ok('telefon policzyl, FINISH dalej w kolejce',
+      phone.kolejnosc.pos === 1 && p.state.outbox.some((x) => x.m === 'FINISH'), kolejka(p))
+    p.askUnits()
+    await flush(); await flush()
+    ok('zgubiona odpowiedz nie liczy A dwa razy', p.state.units[0].id === 1 && p.state.kolejnosc.pos === 1,
+      nazwy(p))
+
+    // Nastepna ustawiona recznie na telefonie po treningu: wybor telefonu wygrywa.
+    rk = await zKolejnoscia([1, 2, 3])
+    p = rk.page
+    await trening(rk, 0)
+    await suszW(p, rk.handlers)
+    phone.kolejnosc = { order: [1, 2, 3], pos: 2, from: Date.now(), counted: [] }
+    p.askUnits()
+    await flush(); await flush()
+    ok('reczne ustawienie z telefonu', p.state.units[0].id === 3, nazwy(p))
+
+    // Telefon sprzed kolejnosci: pole znika, wraca stara regula.
+    phone.kolejnosc = null
+    phone.lastDone = { 1: 3000, 2: 1000, 3: 2000 }
+    p.askUnits()
+    await flush(); await flush()
+    ok('stary telefon - najdawniej robiona', p.state.kolejnosc === null && p.state.nextUnit === 'B - hantle',
+      p.state.nextUnit)
+  }
+
   section('Dwa zalegle treningi: koniec dostaje ten porzucony')
   // Wystarczal jakikolwiek FINISH w kolejce, zeby uznac ja za zamknieta.
   // Drugi trening, porzucony, dojezdzal wtedy jako START bez konca - na
@@ -5371,6 +5519,10 @@ async function main() {
   ok('skrot jedzie w adresie', mostJ.wyslane[0] && /\/units\?v=ab12$/.test(mostJ.wyslane[0].url),
     mostJ.wyslane[0] && mostJ.wyslane[0].url)
   ok('pytanie o jednostki bez ciala', mostJ.wyslane[0] && mostJ.wyslane[0].body === undefined)
+  mostJ.wyslane.length = 0
+  await mostJ.zadaj('UNITS', { v: 'ab12', order: 1 })
+  ok('i prosba o kolejnosc tez', mostJ.wyslane[0] && /\/units\?v=ab12&order=1$/.test(mostJ.wyslane[0].url),
+    mostJ.wyslane[0] && mostJ.wyslane[0].url)
   mostJ.wyslane.length = 0
   await mostJ.zadaj('UNITS', {})
   ok('bez skrotu goly adres', mostJ.wyslane[0] && /\/units$/.test(mostJ.wyslane[0].url),

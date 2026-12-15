@@ -216,6 +216,8 @@ const STORE_KEY = 'session'
 // Ile polecen telefon odrzucil od poczatku ostatniego treningu. Osobny klucz,
 // bo musi przezyc koniec treningu - zaleglosc dojezdza zwykle juz po nim.
 const REJ_KEY = 'gymbro-rejected'
+// Treningi zakonczone tutaj, ktorych telefon nie policzyl jeszcze w kolejnosci.
+const KONCE_KEY = 'gymbro-konce'
 
 // Slady po zniknieciu aplikacji w trakcie treningu, czekajace na telefon.
 const TRACE_KEY = 'gymbro-trace'
@@ -470,6 +472,7 @@ Page({
       const tekst = JSON.stringify({
         program: this.state.program,
         units: this.state.units,
+        kolejnosc: this.state.kolejnosc || null,
         // Wspolczynniki spalania i progi tetna lezaly dotad wylacznie w
         // zapisie sesji, a ten jest czyszczony na koncu treningu. Nastepny
         // trening bez lacznosci zaczynal wiec bez nich i kalorie staly na
@@ -506,6 +509,7 @@ Page({
     if (!units.length) return false
     this.state.program = (zapis && zapis.program) || ''
     this.state.units = units
+    this.state.kolejnosc = zapis.kolejnosc || null
     if (zapis.v) this.state.unitsV = zapis.v
     if (!this.state.burn && zapis.burn && zapis.burn.k1) this.state.burn = zapis.burn
     if (!this.state.zones && zapis.zones && zapis.zones.max) this.state.zones = zapis.zones
@@ -612,6 +616,10 @@ Page({
         if (ostatnie.p && ostatnie.p.sid) koniec.p.sid = ostatnie.p.sid
         // Jak zwykle zakonczenie: po nim zegarek wie, ktora jednostka jest zrobiona.
         if (start.p && start.p.planId) koniec.p.planId = start.p.planId
+        if (koniec.p.planId && kolejka.slice(iStart + 1).some((x) => x && x.m === 'SET')) {
+          const lid = String((start.p && start.p.localId) || koniec.p.sid || '')
+          this.dopiszKoniec({ id: koniec.p.planId, at: odStartu, lid: lid, sid: String(koniec.p.sid || lid) })
+        }
         koniec.p.cid = koniec.cid
         kolejka = kolejka.concat([koniec])
       }
@@ -1155,6 +1163,7 @@ Page({
   build() {
     this.zyjeOd = Date.now()
     // To, co nie dojechalo przed zgasnieciem ekranu, czeka w pamieci.
+    this.restoreKonce()
     this.restoreOutbox()
     this.restoreRejected()
     // Zaleglosc z pamieci tez liczy sie jako "cos czeka": bez tego wibracja
@@ -4373,6 +4382,18 @@ Page({
     this.nowyBieg()
     const teraz = Date.now()
     const jednostka = this.jednostkaTreningu()
+    // Bez zadnej serii trening nie przesuwa kolejnosci - tak samo na telefonie.
+    if (jednostka && this.nakladka().totals.sets > 0) {
+      const stan = this.state.data || {}
+      this.dopiszKoniec({
+        id: jednostka.id,
+        at: this.state.startedAt || teraz,
+        // Pod tym telefon poda go jako policzony: znacznik zegarka, a przy
+        // treningu zaczetym na telefonie - jego numer.
+        lid: String(this.state.localId || stan.localId || this.state.sessionId || ''),
+        sid: String(this.state.sessionId || '')
+      })
+    }
     // Numer jednostki jedzie z zakonczeniem tylko dla zegarka - po nim
     // wie, ze ta jednostka jest juz zrobiona, zanim telefon to potwierdzi.
     // Wstrzymany - koniec o godzinie wstrzymania. Czas stania na
@@ -4526,7 +4547,13 @@ Page({
     // Skrot tylko wtedy, gdy lista naprawde jest w pamieci - inaczej "bez
     // zmian" nie mialoby do czego sie odnosic.
     const znane = (this.state.units || []).length > 0 && this.state.unitsV
-    this.ask('UNITS', znane ? { v: this.state.unitsV } : {})
+    // Zakonczenia, o ktorych telefon w chwili pytania jeszcze nie wie. Kazde
+    // inne zna i policzyl albo odrzucil z powodem (usuniete z historii,
+    // nastepna ustawiona recznie) - tych zegarek juz nie dolicza.
+    const obce = (this.state.konce || []).filter((k) => this.koniecCzeka(k)).map((k) => k.lid)
+    const params = { order: 1 }
+    if (znane) params.v = this.state.unitsV
+    this.ask('UNITS', params)
       .then((reply) => {
         if (this.bierzBieg() !== bieg) return
         const data = (reply && reply.data) || reply || {}
@@ -4535,6 +4562,8 @@ Page({
         // Telefon mowi, ze lista jest ta sama co u nas: nic do rozlozenia
         // ani do zapisu, tylko ekran wyboru jak po zwyklej odpowiedzi.
         if (data.same && (this.state.units || []).length) {
+          this.zostawKonce(obce)
+          this.przeliczKolejna()
           this.setOffline(false)
           this.state.message = null
           this.state.view = VIEW_START
@@ -4550,6 +4579,11 @@ Page({
         }
         this.state.program = data.program || ''
         this.state.units = units
+        // Telefon sprzed kolejnosci jej nie podaje - wtedy liczy stara regula.
+        this.state.kolejnosc = (data.order || []).length
+          ? { order: data.order, pos: data.pos || 0, from: data.orderFrom || 0, counted: data.counted || [] }
+          : null
+        this.zostawKonce(obce)
         // Wspolczynniki spalania i progi tetna jada razem z jednostkami,
         // nie tylko ze stanem treningu. Stan przychodzi dopiero wtedy, gdy
         // trening trwa - a kalorie maja liczyc sie od pierwszej serii, takze
@@ -5025,19 +5059,90 @@ Page({
     this.askUnits()
   },
 
+  // ---- Zakonczenia niepoliczone na telefonie ------------------------------
+
+  restoreKonce() {
+    this.state.konce = []
+    if (!this.store) return
+    try {
+      const raw = this.store.getItem(KONCE_KEY)
+      const lista = raw ? JSON.parse(raw) : []
+      if (Array.isArray(lista)) this.state.konce = lista
+    } catch (e) {}
+  },
+
+  zapiszKonce() {
+    if (!this.store) return
+    try {
+      this.store.setItem(KONCE_KEY, JSON.stringify(this.state.konce || []))
+    } catch (e) {}
+  },
+
+  dopiszKoniec(koniec) {
+    if (!koniec.lid) return
+    this.state.konce = (this.state.konce || [])
+      .filter((k) => k.lid !== koniec.lid).concat([koniec]).slice(-20)
+    this.zapiszKonce()
+  },
+
+  /** Czy FINISH tego treningu jeszcze lezy w kolejce. */
+  koniecCzeka(k) {
+    return (this.state.outbox || []).some((x) => x.m === 'FINISH' && x.p &&
+      (String(x.p.sid) === k.sid || String(x.p.sid) === k.lid))
+  },
+
+  /** Po swiezej odpowiedzi telefonu zostaja tylko te, ktorych jeszcze nie zna. */
+  zostawKonce(obce) {
+    const policzone = (this.state.kolejnosc && this.state.kolejnosc.counted) || []
+    const przed = this.state.konce || []
+    const po = przed.filter((k) => obce.indexOf(k.lid) >= 0 && policzone.indexOf(k.lid) < 0)
+    if (po.length === przed.length) return
+    this.state.konce = po
+    this.zapiszKonce()
+  },
+
   /**
-   * Ktora jednostka wypada teraz - ta sama regula co na telefonie: najdawniej
-   * robiona, a nigdy nierobiona przed wszystkimi.
+   * Ktora jednostka wypada teraz - ta sama regula co w `gym/UnitOrder.kt`
+   * na telefonie. Zmieniajac ja tu, zmien i tam.
    *
-   * Liczone na zegarku z dat, ktore przyslal telefon, plus treningow
-   * zakonczonych tutaj, o ktorych telefon jeszcze nie wie. Dotad nastepna
-   * jednostka przychodzila wylacznie od telefonu, a ten dowiadywal sie
-   * o koncu treningu dopiero z kolejki - wiec po zakonczeniu B zegarek przez
-   * minute proponowal B, a bez lacznosci az do powrotu telefonu.
+   * Telefon podaje kolejnosc, miejsce i treningi, ktore to miejsce juz
+   * uwzglednia. Zegarek dolicza do niego wlasne zakonczenia spoza tej listy:
+   * szuka jednostki od biezacego miejsca w przod, nastepna jest pozycja za
+   * nia, a to, co po drodze, przepada. Sama data ostatniego treningu nie
+   * wystarcza - przy A, A liczylaby ten sam trening dwa razy albo wcale.
+   *
+   * Dotad nastepna jednostka przychodzila wylacznie od telefonu, a ten
+   * dowiadywal sie o koncu treningu dopiero z kolejki - wiec po zakonczeniu B
+   * zegarek przez minute proponowal B, a bez lacznosci az do powrotu telefonu.
    */
   przeliczKolejna() {
+    const k = this.state.kolejnosc
+    const lista = this.state.units || []
+    if (!k || !lista.length) return this.przeliczNajdawniejsza()
+    const n = k.order.length
+    let pos = k.pos >= 0 && k.pos < n ? k.pos : 0
+    ;(this.state.konce || [])
+      .filter((x) => k.counted.indexOf(x.lid) < 0 && x.at >= k.from)
+      .sort((a, b) => a.at - b.at)
+      .forEach((x) => {
+        for (let i = 0; i < n; i++) {
+          if (k.order[(pos + i) % n] === x.id) { pos = (pos + i + 1) % n; return }
+        }
+      })
+    // Wybor zaczyna sie od nastepnej, kazda jednostka raz.
+    const miejsce = (u) => {
+      for (let i = 0; i < n; i++) if (k.order[(pos + i) % n] === u.id) return i
+      return n
+    }
+    this.state.units = lista.slice().sort((a, b) => miejsce(a) - miejsce(b))
+    this.state.units.forEach((u) => { u.next = u.id === k.order[pos] })
+    this.state.nextUnit = this.state.units[0].name
+  },
+
+  /** Regula telefonu sprzed kolejnosci: najdawniej robiona, a nigdy nierobiona przed wszystkimi. */
+  przeliczNajdawniejsza() {
     const units = this.state.units || []
-    // Telefon sprzed tej zmiany nie podaje dat - zostaje jego wybor.
+    // Jeszcze starszy telefon nie podaje dat - zostaje jego wybor.
     if (!units.length || !units.some((u) => u.lastDone !== undefined)) return
     const konce = {}
     ;(this.state.outbox || []).forEach((x) => {
