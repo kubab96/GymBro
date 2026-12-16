@@ -1,5 +1,5 @@
 ---
-description: Krok 7 - rebase na origin/master, push za zgodą, spec do done
+description: Krok 7 - rebase na origin/master, push, spec do done
 argument-hint: [SPEC-NNN]
 allowed-tools: Read, Grep, Glob, Edit, Bash
 ---
@@ -12,8 +12,8 @@ Repozytorium nie używa pull requestów ani gałęzi wydaniowej: jedyna gałąź
 
 ## Kroki
 
-1. **Warunek:** commity ze speca zrobione (hash w dzienniku), ostatni `/runcheck` zielony, wszystkie kryteria w sekcji 5 odhaczone. Brakuje czegoś → stop i powiedz czego.
-2. **Spec:** Status `done`, wiersz w dzienniku. Commit tej zmiany jak w `/commit` (pokaż wiadomość, czekaj na zgodę), np. `Specyfikacja: SPEC-NNN wdrozona` ze stopką `Spec: SPEC-NNN`.
+1. **Warunek:** commity ze speca zrobione (hash w dzienniku), ostatni `/runcheck` zielony, kryteria w sekcji 5 odhaczone, poza ręcznymi, które czekają na człowieka - te wypisz w podsumowaniu. Brakuje czegoś → stop i powiedz czego.
+2. **Spec:** Status `done`, wiersz w dzienniku. Commit tej zmiany jak w `/commit`, np. `Specyfikacja: SPEC-NNN wdrozona` ze stopką `Spec: SPEC-NNN`.
 3. **Synchronizacja:**
    ```sh
    git fetch origin
@@ -21,8 +21,8 @@ Repozytorium nie używa pull requestów ani gałęzi wydaniowej: jedyna gałąź
    git log --oneline HEAD..origin/master
    ```
    Pusto → nic do łączenia. Są obce commity → `git rebase origin/master` (gałąź bazowa zawsze `master`; wątpliwość → pytaj).
-4. **Konflikty** → rozwiąż, pokaż jak, i obowiązkowo `/runcheck` od nowa, zanim cokolwiek wypchniesz. Stop w tej turze.
-5. **Push:** pokaż `git log --oneline origin/master..HEAD` i zapytaj. Dopiero po wyraźnej zgodzie `git push origin master`. Dziennik speca: push.
+4. **Konflikty** → stop: pokaż konflikt i propozycję rozwiązania. Po rozwiązaniu obowiązkowo `/runcheck` od nowa, zanim cokolwiek wypchniesz.
+5. **Push:** sprawdź `git log --oneline origin/master..HEAD`. Są tam tylko commity z tego speca → `git push origin master` od razu, bez pytania. Są też inne → stop i zapytaj. Push odrzucony → raz wróć do punktu 3, drugi raz stop; nigdy force. Dziennik speca: push.
 6. **Podsumowanie** w odpowiedzi (zamiast opisu PR):
    ```
    ## Co i po co
@@ -35,7 +35,7 @@ Repozytorium nie używa pull requestów ani gałęzi wydaniowej: jedyna gałąź
 
 ## Twarde zasady
 
-- Push tylko za wyraźną zgodą, w tej turze, dla tych commitów.
+- Bez pytania wypychasz tylko commity z tego speca. Użytkownik napisał inaczej („bez pusha") → nie wypychasz.
 - Nigdy `git push --force` ani `--force-with-lease` na `master` bez jednoznacznego polecenia.
 - Rebase tylko commitów jeszcze niewypchniętych.
 - Nie kasuj gałęzi, nie twórz PR.

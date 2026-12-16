@@ -47,14 +47,14 @@ Obrazek `gymbro-watch/qr/zegarek-qr.png` wyślij do rozmowy (`SendUserFile`), ni
 
 ## Pokaz zmian (każda zmiana, na koniec)
 
-Użytkownik akceptuje zmianę z obrazka, nie z opisu. Po ostatnim kroku, nie pytając, wyślij do rozmowy (`SendUserFile`, `display: render`) obrazek „było / jest" albo prosty gif, gdy chodzi o ruch lub przejście:
+Użytkownik ogląda zmianę z obrazka, nie z opisu. Po ostatnim kroku, nie pytając, wyślij do rozmowy (`SendUserFile`, `display: render`) obrazek „było / jest" albo prosty gif, gdy chodzi o ruch lub przejście:
 
 - **Zmiana na ekranie telefonu:** prawdziwe zrzuty (`adb exec-out screencap -p`). Najpierw sprawdź, co jest na wierzchu - nie przejmuj telefonu, gdy użytkownik używa innej aplikacji, i nie rób zrzutów cudzych ekranów. Niczego nie zapisuj w danych tylko po to, żeby zrobić zrzut.
 - **Stanu nie da się wywołać bez prawdziwych danych albo telefon jest zajęty:** rysunek z HTML-a z tekstami i kolorami z kodu, podpisany na obrazku, że to rysunek, a nie zrzut.
 - **Zegarek:** zrzuty z `gymbro-watch/tools/zrzuty.js` obok kodu QR.
 - **Reguła bez ekranu:** 2-4 przykłady z liczbami, było i jest.
 
-Pliki do `build/pokaz/SPEC-NNN.*` (poza repozytorium). Obejrzyj obrazek, zanim go wyślesz. Pod nim jedno pytanie: czy użytkownik akceptuje zmianę. Uwagi → poprawka i nowy obrazek. Akceptację wpisz do dziennika speca; bez niej `/commit` nie rusza.
+Pliki do `build/pokaz/SPEC-NNN.*` (poza repozytorium). Obejrzyj obrazek, zanim go wyślesz. Nie pytaj pod nim o akceptację i nie czekaj - ciąg idzie dalej. Uwagi po fakcie → poprawka jak każda zmiana, z nowym obrazkiem.
 
 ## Twarde zasady
 
@@ -64,7 +64,6 @@ Pliki do `build/pokaz/SPEC-NNN.*` (poza repozytorium). Obejrzyj obrazek, zanim g
 - Rzeczywistość rozjeżdża się ze specem → najpierw aktualizuj spec (sekcja i dziennik), potem kod.
 - Gradle tylko przez `GymBro/tools/gr.sh`, nigdy `gradle` ani `gradlew`.
 - Krótkie myślniki (`-`), nigdy długie.
-- Bez commitów i pushy.
-- Nie uruchamiaj `/runcheck` w tej samej turze.
+- Ten krok sam niczego nie commituje - robi to `/commit`.
 
-Kończ pokazem zmian i prośbą o akceptację. Po niej: „Gotowe do `/runcheck`."
+Po pokazie zmian od razu przejdź do `/runcheck` w tej samej turze, bez pytania. Kiedy się zatrzymać: `.ai/README.md`, „Kiedy ciąg staje".

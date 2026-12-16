@@ -14,7 +14,7 @@ Wejście: ścieżka speca w `.ai/specs/` i diff (`git diff HEAD` plus nieśledzo
 1. **Lista kontrolna** = kryteria akceptacji z sekcji 5 speca (`K1`, `K2`...).
    **Ograniczenia** = sekcja 3 (zakres i „Poza zakresem"), sekcje 6 i 7 (baza, protokół zegarka), twarde zasady z `.claude/commands/implement.md` i konwencje z `CLAUDE.md`.
 2. **Dla każdego kryterium** znajdź konkretny dowód: test i jego wynik (uruchom go - `GymBro/tools/gr.sh :app:testDebugUnitTest --tests "..."` albo `cd gymbro-watch && node tools/check.js`), fragment kodu z `plik:linia` albo output komendy. Zweryfikuj go i oceń binarnie ✅/❌.
-   Samo `[x]` w specu, nazwa testu bez wyniku albo „powinno działać" nie jest dowodem. Kryterium sprawdzane ręcznie na telefonie albo zegarku → ✅ tylko z potwierdzeniem człowieka zapisanym w dzienniku speca.
+   Samo `[x]` w specu, nazwa testu bez wyniku albo „powinno działać" nie jest dowodem. Kryterium sprawdzane ręcznie na telefonie albo zegarku → ✅ tylko z potwierdzeniem człowieka zapisanym w dzienniku speca. Brak potwierdzenia → „ręcznie" zamiast ❌: wypisz je osobno, werdyktu nie zmienia.
 3. **Ograniczenia** sprawdź po kolei. Naruszone = REJECTED. W szczególności:
    - zmiana poza zakresem albo w pozycji z „Poza zakresem"
    - zmiana `data/Schema.kt` bez nowego `VERSION`, gałęzi w `onUpgrade` i wpisu w `LISTY` w `GymBro/tools/schemat.sh`; zmiana w migracji już nałożonej; skasowana tabela z danymi

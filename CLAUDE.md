@@ -19,19 +19,19 @@ Leżą razem, bo protokół między nimi jest jeden: zmiana w `GymBro/app/src/ma
 
 ## Specyfikacja przed kodem
 
-**Każda zmiana zaczyna się od specyfikacji w `.ai/specs/`, nie od kodu - także literówka.** Siedem komend, każdą uruchamia człowiek, żadna nie przechodzi sama do następnej:
+**Każda zmiana zaczyna się od specyfikacji w `.ai/specs/`, nie od kodu - także literówka.** Siedem komend. `/plan`, `/spec` i `/implement` uruchamia człowiek, a **od `/implement` reszta leci sama, bez pytań, aż do pusha** (`/runcheck` → `/commit` → `/merge`). Stajesz tylko, gdy użytkownik napisał inaczej albo coś poszło nie tak (czerwona bramka, REJECTED, konflikt) - lista w `.ai/README.md`, „Kiedy ciąg staje":
 
 `/plan` (opcjonalny) → `/spec` → `/implement` → `/runcheck` → `/improve` (opcjonalny) → `/commit` → `/merge`
 
 Mapa procesu i plików: `.ai/README.md`. Zasady, nazwy (`SPEC-NNN-RRRR-MM-DD-tytul.md`), statusy i dziennik: `.ai/specs/AGENTS.md`. Szablon: `.ai/specs/SPEC-TEMPLATE.md`. Pułapki odkryte w pracy: `.ai/lessons.md`. Komendy leżą w `.claude/commands/`, recenzent przed commitem w `.claude/agents/reviewer.md`.
 
-**Każda zmiana kończy się w `/implement` obrazkiem „było / jest" (albo prostym gifem) w rozmowie**, a użytkownik akceptuje ją z obrazka. Zasady: sekcja „Pokaz zmian" w `.claude/commands/implement.md`.
+**Każda zmiana kończy się w `/implement` obrazkiem „było / jest" (albo prostym gifem) w rozmowie**. Na akceptację nie czekasz. Zasady: sekcja „Pokaz zmian" w `.claude/commands/implement.md`.
 
 Gdy użytkownik prosi o zmianę wprost, zaproponuj `/spec` (albo `/plan`, gdy nie wiadomo jak), zamiast od razu pisać kod. Spec jest źródłem prawdy dla implementacji: kod niezgodny ze specem to błąd w jednym z nich - rozstrzygnij z użytkownikiem w którym, nie poprawiaj po cichu żadnego.
 
 Funkcje sprzed tego procesu specyfikacji nie mają - opisuje je ten plik. Spec zmiany takiej funkcji zaczyna się od opisu tego, co jest.
 
-**Git:** bez gałęzi, commitów i pushy bez wyraźnej zgody użytkownika. Pull requestów nie ma - praca idzie prosto na `master`, `/merge` robi rebase na `origin/master` i push za zgodą. Nigdy force-push na `master` bez jednoznacznego polecenia.
+**Git:** uruchomienie `/implement` jest zgodą na commity i push zmian z tego speca na `master`. Poza tym ciągiem - bez gałęzi, commitów i pushy bez wyraźnej zgody. Pull requestów nie ma - praca idzie prosto na `master`, `/merge` robi rebase na `origin/master` i push. Nigdy force-push na `master` bez jednoznacznego polecenia.
 
 ## Polecenia
 

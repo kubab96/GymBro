@@ -5,17 +5,38 @@ zanim powstanie kod. Spec jest źródłem prawdy dla implementacji.
 
 ## Siedem kroków
 
-Każdy krok uruchamia człowiek. Żaden nie przechodzi sam do następnego.
+`/plan`, `/spec` i `/implement` uruchamia człowiek. **Od `/implement` wszystko leci
+samo, bez pytań i w jednej turze:** `/implement` → `/runcheck` → `/commit` → `/merge`
+razem z pushem na `origin/master`. Uruchomienie `/implement` jest zgodą na commity
+i push zmian z tego speca.
+
+### Kiedy ciąg staje
+
+- Człowiek napisał inaczej („bez pusha", „tylko implement", „pokaż przed commitem").
+- Coś poszło nie tak: czerwona albo nieuruchomiona bramka, `reviewer` zwrócił
+  REJECTED, konflikt przy rebase, push odrzucony drugi raz, brak telefonu albo niezgodne dane
+  przy migracji, ten sam błąd trzeci raz.
+- Spec nie rozstrzyga czegoś, co zmienia zachowanie, albo trzeba wyjść poza jego
+  zakres, dodać zależność, skasować dane lub zrobić force-push.
+
+Wtedy: stop, wiersz w dzienniku speca z tym, co padło, krótki opis i propozycja
+wyjścia. Niczego dalej nie commituj ani nie wypychaj. Po poprawce i zielonym
+`/runcheck` ciąg idzie dalej do końca.
+
+Krok wywołany osobno (`/runcheck`, `/commit`) też idzie dalej do `/merge`.
+Sprawdzenie ręczne, którego agent nie zrobi (zegarek na nadgarstku, trasa
+w terenie), ciągu nie zatrzymuje: kryterium zostaje nieodhaczone i trafia na koniec
+podsumowania.
 
 | Krok | Komenda | Co robi | Wynik |
 |---|---|---|---|
 | 1 (opcjonalny) | `/plan <zadanie>` | rekonesans, 2+ podejścia, rekomendacja | odpowiedź w czacie, bez plików |
 | 2 | `/spec <zadanie>` | spec z szablonu, wywiad przy niejasnościach | `.ai/specs/SPEC-NNN-....md`, prośba o akceptację |
-| 3 | `/implement SPEC-NNN` | kod krok po kroku według sekcji 4; migrację bazy zakłada sam na podłączonym telefonie, z kopią przed i po | kod, testy, aktualne sekcje 9 i 13; **obrazek „było / jest" do akceptacji**; **kod QR, gdy zmienił się zegarek** |
+| 3 | `/implement SPEC-NNN` | kod krok po kroku według sekcji 4; migrację bazy zakłada sam na podłączonym telefonie, z kopią przed i po | kod, testy, aktualne sekcje 9 i 13; **obrazek „było / jest"**; **kod QR, gdy zmienił się zegarek** |
 | 4 | `/runcheck` | bramki jakościowe na zmienionych projektach | tabela wyników i werdykt, nic nie naprawia |
-| 5 (opcjonalny) | `/improve` | celowane poprawki czerwonych bramek, pętla z `/runcheck` | zielone bramki |
-| 6 | `/commit SPEC-NNN` | przegląd diffu, subagent `reviewer`, commit za zgodą | commit na `master` |
-| 7 | `/merge SPEC-NNN` | rebase na `origin/master`, push za zgodą, spec → `done` | `master` wypchnięty |
+| 5 (gdy coś padło) | `/improve` | celowane poprawki czerwonych bramek, potem znów `/runcheck` | zielone bramki |
+| 6 | `/commit SPEC-NNN` | przegląd diffu, subagent `reviewer`, commit | commit na `master` |
+| 7 | `/merge SPEC-NNN` | rebase na `origin/master`, push, spec → `done` | `master` wypchnięty |
 
 Bez pull requestów: praca idzie prosto na `master`, `/merge` robi rebase
 i push.
@@ -26,8 +47,8 @@ i push.
   bazy albo protokołu zegarka) → zacznij od `/plan`.
 - **Wiesz co i jak** (literówka, napis, oczywista poprawka) → od razu
   `/spec`, z płytko wypełnionym szablonem.
-- **Bramka czerwona** → `/improve`, potem znów `/runcheck`.
-- **Zielono** → `/commit`, potem `/merge`.
+- **Bramka czerwona** → stop i opis; człowiek mówi `/improve` albo co innego.
+- **Zielono** → `/commit` i `/merge` same.
 
 ## Pliki
 

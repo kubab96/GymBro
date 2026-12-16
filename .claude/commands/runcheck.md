@@ -37,7 +37,7 @@ Wypisz tabelę `Plik | Projekt`.
 | `gymbro-watch` | paczka (ok. 50 s) | `cd gymbro-watch && zeus build` | ciężka | zawsze - ale zwykle zrobiona już w `/implement` przy kodzie QR; wtedy wpisz wynik stamtąd, jeśli od tego czasu nic się nie zmieniło |
 
 - **Szybkie** uruchamiasz sam, na pierwszym planie.
-- **Ciężkie: najpierw zapytaj.** Developer sprawdza sam → `⏳ dev` + komenda do uruchomienia. Ty masz uruchomić → na pierwszym planie, nigdy w tle.
+- **Ciężkie** też uruchamiasz sam, bez pytania, gdy spełniony jest warunek z kolumny „Kiedy" - na pierwszym planie, nigdy w tle.
 - Zmiana protokołu (sekcja 7) → bramki **obu** projektów, nawet gdy diff dotyka jednego.
 - Formatter: w repozytorium nie ma żadnego (ktlint, detekt, spotless, prettier). Nie uruchamiaj niczego zastępczego.
 
@@ -46,13 +46,13 @@ Wypisz tabelę `Plik | Projekt`.
 | Bramka | Projekt | Wynik | Uwagi |
 |---|---|---|---|
 
-Stany: `✅` przeszła, `❌` padła (z fragmentem błędu), `⏳ dev` czeka na developera, `⚠️ nieuruchomiona` (komenda nie ruszyła - z powodem).
+Stany: `✅` przeszła, `❌` padła (z fragmentem błędu), `⚠️ nieuruchomiona` (komenda nie ruszyła - z powodem).
 
 ## 4. Werdykt
 
-- Brak `❌` → można do `/commit`. Wypisz kroki weryfikacji ręcznej kryteriów z sekcji 10 speca, których nie pokrywa test.
-- Jakikolwiek `❌` → `/improve`.
-- Zmiana bez logiki (sam wygląd, napis) → „werdykt końcowy czeka na weryfikację wizualną" (telefon albo zegarek).
+- Brak `❌` i `⚠️` → od razu `/commit`. Wypisz kroki weryfikacji ręcznej kryteriów z sekcji 10 speca, których nie pokrywa test.
+- Jakikolwiek `❌` albo `⚠️` → stop: wynik do dziennika, opis w rozmowie i propozycja `/improve`. Bez commita.
+- Zmiana bez logiki (sam wygląd, napis) → idzie dalej; ocena okiem trafia na koniec podsumowania w `/merge`.
 
 Dopisz wynik do dziennika speca (sekcja 13) - jedyna zmiana w plikach, jaką robi ten krok.
 
@@ -62,6 +62,6 @@ Dopisz wynik do dziennika speca (sekcja 13) - jedyna zmiana w plikach, jaką rob
 - Tylko komendy kanoniczne z tabeli. Żadnego `@Suppress`, `@Ignore`, `// eslint-disable`, wyłączania sprawdzeń w `check.js`, `-x test`, `--offline` ani filtra `--tests` zawężającego pełny przebieg.
 - Gradle tylko przez `GymBro/tools/gr.sh`.
 - Komenda nie ruszyła (JDK, `zeus` niedostępny, brak kopii bazy) → `⚠️ nieuruchomiona`, nigdy `✅`.
-- Nie przechodź do `/improve` ani `/commit` w tej samej turze.
+- Czerwone → nie zaczynaj `/improve` sam.
 
-Kończ werdyktem i zdaniem: „Gotowe do `/commit`." albo „Gotowe do `/improve`."
+Zielone → przejdź do `/commit` w tej samej turze, bez pytania.

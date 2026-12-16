@@ -19,7 +19,7 @@ Krok opcjonalny - tylko gdy `/runcheck` dał `❌` albo `reviewer` zwrócił REJ
    - poprawka błędu znalezionego przez `fuzz.js` → nowy scenariusz w `gymbro-watch/tools/check.js`
 3. **Zmienił się `gymbro-watch/`** → nowy kod QR jak w `/implement` (sekcja „Zegarek: kod QR") i obrazek do rozmowy.
 4. **Dziennik speca:** co poprawione i dlaczego.
-5. Pętla `/improve` → `/runcheck` aż do zieleni - każde przejście uruchamia człowiek.
+5. Po poprawce od razu `/runcheck`; zielony → dalej `/commit` i `/merge`, bez pytania.
 
 ## Twarde zasady
 
@@ -28,6 +28,4 @@ Krok opcjonalny - tylko gdy `/runcheck` dał `❌` albo `reviewer` zwrócił REJ
 - Zakres = lista z punktu 1. Inny problem → zgłoś, nie naprawiaj przy okazji.
 - Trzecie podejście do tej samej pozycji bez postępu → stop: hipotezy, co próbowałeś, decyzja człowieka.
 - Powtarzalna pułapka → zaproponuj wpis do `.ai/lessons.md`; dopisz dopiero po zgodzie.
-- Nie uruchamiaj `/runcheck` w tej samej turze.
-
-Kończ zdaniem: „Gotowe do `/runcheck`."
+- `/runcheck` znów czerwony → stop i opis, nie kolejna poprawka na własną rękę.

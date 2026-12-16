@@ -19,3 +19,8 @@ Bez nowej gałęzi zmiana zostaje w kodzie, nigdy nie dociera na telefon, a migr
 
 Dosłowne `require('./check.js')` w skrypcie narzędziowym wywraca build („Could not resolve").
 Sąsiedni plik ładuj przez `require(path.join(__dirname, ...))` - tak paczka nie budowała się od 24.11 do 30.11.
+
+### [gymbro-watch] Zaślepka telefonu omija shared/message.js
+
+W `check.js` i `fuzz.js` strona dostaje gotowy `messageBuilder`, więc błąd w powitaniu z Zepp i w limitach żądań przechodzi przez zielone testy - tak 16.12 utknęło 26 poleceń z treningu.
+Zmiany w łączności sprawdzaj przez `loadMessage()` (prawdziwy `message.js` na zaślepce Bluetooth), a całą drogę przez `phone.most`.
