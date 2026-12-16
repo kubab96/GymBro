@@ -105,7 +105,7 @@ object ProgressionEngine {
                 weightKg = w,
                 reps = r,
                 reason = if (last.isEmpty()) Reason.FIRST_TIME else Reason.HOLD,
-                note = "Bez ustawionego zakresu powtórzeń nie podpowiadam progresji.",
+                note = "Bez ustawionego celu powtórzeń nie podpowiadam progresji.",
                 loading = if (mode != null) PlateCalculator.nearest(w, mode, inventory) else null
             )
         }
@@ -176,7 +176,7 @@ object ProgressionEngine {
                     weightKg = resolved.actualKg,
                     reps = repsFrom,
                     reason = if (allAtTop) Reason.INCREASE else Reason.INCREASE_EASY,
-                    note = "Nowy ciężar z planu - od dołu zakresu, $repsFrom powtórzeń.",
+                    note = "Nowy ciężar z planu - zacznij od $repsFrom powtórzeń.",
                     loading = resolved.loading
                 )
             }
@@ -190,7 +190,7 @@ object ProgressionEngine {
                     weightKg = targetKg,
                     reps = cel,
                     reason = Reason.AWAITING,
-                    note = "Zakres wyczerpany - zmiana czeka na przyjęcie w planie. " +
+                    note = "Cel zrobiony - zmiana czeka na przyjęcie w planie. " +
                         "Do tego czasu ten sam ciężar, cel $cel.",
                     loading = PlateCalculator.resolve(targetKg, equipment, inventory).loading
                 )
@@ -222,7 +222,7 @@ object ProgressionEngine {
             streak >= STALL_SESSIONS && progress.weight -> deload(
                 equipment, workingWeight, repsFrom, inventory, mode,
                 Reason.STALLED,
-                "Od $streak treningów ten sam ciężar i wciąż poniżej górnej granicy zakresu."
+                "Od $streak treningów ten sam ciężar i wciąż poniżej celu."
             )
 
             // Powtórzeń nie dokładamy: zostaje to, co wyszło ostatnio, a ciężar

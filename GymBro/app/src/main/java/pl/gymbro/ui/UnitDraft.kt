@@ -96,8 +96,8 @@ internal class UnitDraft(plan: Plan) {
     }
 
     fun add(chosen: List<Exercise>) {
-        // Zakres i przerwa od razu ustawione: bez zakresu aplikacja nie ma
-        // z czego proponować progresji, a 8-12 to rozsądny środek, który
+        // Cel i przerwa od razu ustawione: bez celu aplikacja nie ma
+        // z czego proponować progresji, a cel 12 to rozsądny środek, który
         // łatwo przestawić. Ciężar pusty - nie znamy niczyjej siły.
         items = items + chosen.map { e ->
             PlanItem(

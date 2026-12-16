@@ -711,7 +711,7 @@ private fun ExercisePage(
         }
 
         BigStepper(
-            caption = if (item.hasRepRange) "POWTÓRZENIA · ZAKRES ${item.repRange}" else "POWTÓRZENIA",
+            caption = if (item.hasRepRange) "POWTÓRZENIA · CEL ${item.repGoal}" else "POWTÓRZENIA",
             value = "$reps",
             onMinus = { if (reps > 1) reps-- },
             onPlus = { reps++ },

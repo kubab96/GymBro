@@ -535,7 +535,7 @@ private fun PlanDetailStep(
                             item.exerciseName,
                             buildString {
                                 append("${item.sets} × ")
-                                append(if (item.hasRepRange) item.repRange else "-")
+                                append(if (item.hasRepRange) item.repGoal else "-")
                                 if (item.hasTargetWeight) append(" · ${Loading.fmt(item.targetKg)} kg")
                             }
                         )
@@ -547,7 +547,7 @@ private fun PlanDetailStep(
                 Triple(
                     u.name,
                     u.note,
-                    u.items.map { DetailRow(it.exercise, "${it.sets} × ${it.repsFrom}-${it.repsTo}") }
+                    u.items.map { DetailRow(it.exercise, "${it.sets} × ${it.repsTo}") }
                 )
             }
         }

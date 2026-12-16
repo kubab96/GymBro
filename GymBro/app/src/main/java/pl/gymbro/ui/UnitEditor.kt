@@ -61,7 +61,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.Cache
+import pl.gymbro.data.DEFAULT_REP_GOAL
 import pl.gymbro.data.Inventory
+import pl.gymbro.data.MAX_REP_GOAL
 import pl.gymbro.data.Plan
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.PlanLibrary
@@ -287,9 +289,9 @@ private fun AddExercisesButton(onClick: () -> Unit) {
     }
 }
 
-/** Skrót karty w pigułkach: „3 × 8-12", „60 kg", „2:00" - pomija to, czego nie ustawiono. */
+/** Skrót karty w pigułkach: „3 × 12", „60 kg", „2:00" - pomija to, czego nie ustawiono. */
 private fun summaryPills(item: PlanItem, inventory: Inventory): List<String> = buildList {
-    add(if (item.hasRepRange) "${item.sets} × ${item.repRange}" else plural(item.sets, "seria", "serie", "serii"))
+    add(if (item.hasRepRange) "${item.sets} × ${item.repGoal}" else plural(item.sets, "seria", "serie", "serii"))
     if (item.hasTargetWeight) {
         val r = PlateCalculator.resolve(item.targetKg, item.equipment, inventory)
         add("${Loading.fmt(r.actualKg)} ${item.equipment.weightUnitLabel}")
@@ -335,7 +337,7 @@ private fun ExerciseCard(
     onAdvice: (accept: Boolean) -> Unit
 ) {
     val mode = LoadMode.of(item.equipment, inventory)
-    // Które pole się wpisuje: serie, powtórzenia od/do, ciężar, przerwa.
+    // Które pole się wpisuje: serie, powtórzenia, ciężar, przerwa.
     var typing by remember { mutableStateOf<String?>(null) }
     val close = { typing = null }
     when (typing) {
@@ -344,24 +346,10 @@ private fun ExerciseCard(
             kind = NumberKind.COUNT, max = 10.0, onDismiss = close,
             onPick = { onChange(item.copy(sets = it.toInt())); close() }
         )
-        "from" -> NumberEntrySheet(
-            title = item.exerciseName + " - powtórzenia od", initial = item.repsFrom.toDouble(),
-            kind = NumberKind.COUNT, max = 50.0, onDismiss = close,
-            // Jak przy plusie: dolna granica pcha górną, zakres się nie odwraca.
-            onPick = { v ->
-                val od = v.toInt()
-                onChange(item.copy(repsFrom = od, repsTo = maxOf(item.repsTo, od)))
-                close()
-            }
-        )
-        "to" -> NumberEntrySheet(
-            title = item.exerciseName + " - powtórzenia do", initial = item.repsTo.toDouble(),
-            kind = NumberKind.COUNT, max = 50.0, onDismiss = close,
-            onPick = { v ->
-                val doo = v.toInt()
-                onChange(item.copy(repsTo = doo, repsFrom = minOf(item.repsFrom, doo)))
-                close()
-            }
+        "reps" -> NumberEntrySheet(
+            title = item.exerciseName + " - powtórzenia", initial = item.repsTo.toDouble(),
+            kind = NumberKind.COUNT, max = MAX_REP_GOAL.toDouble(), onDismiss = close,
+            onPick = { onChange(item.withRepGoal(it.toInt())); close() }
         )
         "kg" -> NumberEntrySheet(
             title = item.exerciseName + " - ciężar", initial = item.targetKg,
@@ -457,54 +445,32 @@ private fun ExerciseCard(
             }
 
             // ---- Powtórzenia ----
-            FieldLabel("Powtórzenia")
             if (item.hasRepRange) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                ControlRow("Powtórzenia") {
                     MiniStepper(
-                        value = "${item.repsFrom}",
-                        onMinus = {
-                            if (item.repsFrom > 1) onChange(item.copy(repsFrom = item.repsFrom - 1))
-                        },
-                        // Dolna granica pcha górną, zamiast stawać: zakres 12-12
-                        // jest dozwolony, a odwrócony nie.
+                        value = item.repGoal,
+                        onMinus = { if (item.repsTo > 1) onChange(item.withRepGoal(item.repsTo - 1)) },
                         onPlus = {
-                            val od = item.repsFrom + 1
-                            onChange(item.copy(repsFrom = od, repsTo = maxOf(item.repsTo, od)))
+                            if (item.repsTo < MAX_REP_GOAL) onChange(item.withRepGoal(item.repsTo + 1))
                         },
-                        onValueClick = { typing = "from" }
-                    )
-                    Text("do", style = MaterialTheme.typography.bodyMedium)
-                    MiniStepper(
-                        value = "${item.repsTo}",
-                        onMinus = {
-                            val doo = item.repsTo - 1
-                            if (doo >= 1) onChange(
-                                item.copy(repsTo = doo, repsFrom = minOf(item.repsFrom, doo))
-                            )
-                        },
-                        onPlus = {
-                            if (item.repsTo < 50) onChange(item.copy(repsTo = item.repsTo + 1))
-                        },
-                        onValueClick = { typing = "to" }
+                        onValueClick = { typing = "reps" }
                     )
                 }
                 // Tylko tam, gdzie to prawda: przy ciężarze, który ma stać,
                 // obietnica większego ciężaru kłóciła się z wyborem niżej.
                 if (item.progress.weight) {
                     Text(
-                        "Gdy dojdziesz do górnej granicy, aplikacja zaproponuje większy ciężar.",
+                        "Gdy zrobisz tyle w każdej serii, aplikacja zaproponuje większy ciężar. " +
+                            "Liczy się suma, jedna słabsza seria nie przeszkadza.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 }
             } else {
-                OutlinedButton(onClick = { onChange(item.copy(repsFrom = 8, repsTo = 12)) }) {
-                    Text("Ustaw zakres powtórzeń")
+                FieldLabel("Powtórzenia")
+                OutlinedButton(onClick = { onChange(item.withRepGoal(DEFAULT_REP_GOAL)) }) {
+                    Text("Ustaw cel powtórzeń")
                 }
             }
 
@@ -575,12 +541,10 @@ private fun ExerciseCard(
             ProgressPicker(item.progress) { onChange(item.copy(progress = it)) }
             Text(
                 when (item.progress) {
-                    ProgressMode.ALL -> "Najpierw rosną powtórzenia, a po dojściu do górnej " +
-                        "granicy - ciężar."
+                    ProgressMode.ALL -> "Najpierw rosną powtórzenia, a po dojściu do celu - ciężar."
                     ProgressMode.NO_WEIGHT -> "Ciężar bez zmian. Rosną powtórzenia, a po dojściu do " +
-                        "górnej granicy - sam zakres."
-                    ProgressMode.NO_REPS -> "Zakres powtórzeń bez zmian. Ciężar rośnie, gdy dojdziesz " +
-                        "do górnej granicy."
+                        "celu - sam cel."
+                    ProgressMode.NO_REPS -> "Cel powtórzeń bez zmian. Ciężar rośnie, gdy do niego dojdziesz."
                     ProgressMode.OFF -> "Nic nie rośnie - dla ćwiczeń rozgrzewkowych " +
                         "i rehabilitacyjnych."
                 },
@@ -981,7 +945,7 @@ private fun UnitLibraryContent(
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text(
-                                            "${i.sets} × ${i.repsFrom}-${i.repsTo}",
+                                            "${i.sets} × ${i.repsTo}",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontFamily = FontFamily.Monospace,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant

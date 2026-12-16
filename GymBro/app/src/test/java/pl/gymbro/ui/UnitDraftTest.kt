@@ -93,12 +93,13 @@ class UnitDraftTest {
     }
 
     @Test
-    fun `nowe cwiczenia dostaja ujemne numery i domyslny zakres`() {
+    fun `nowe cwiczenia dostaja ujemne numery i domyslny cel`() {
         val d = draft(item(1))
         d.add(listOf(Exercise(id = 50, name = "Wiosłowanie", equipment = Equipment.BARBELL, muscleGroup = "Plecy")))
         val nowe = d.items.last()
         assertTrue(nowe.id < 0)
-        assertEquals("8-12", nowe.repRange)
+        assertEquals("12", nowe.repGoal)
+        assertEquals(8, nowe.repsFrom)
         assertTrue(d.dirty)
     }
 

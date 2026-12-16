@@ -68,7 +68,7 @@ internal fun ColumnScope.ExerciseReview(
         ReviewModel(
             name = item.exerciseName,
             subtitle = "${state.doneSets.count { !it.isWarmup }} z ${item.sets} serii" +
-                (if (item.hasRepRange) " · zakres ${item.repRange}" else ""),
+                (if (item.hasRepRange) " · cel ${item.repGoal} powt." else ""),
             working = state.doneSets.filter { !it.isWarmup },
             before = state.lastTime.filter { !it.isWarmup },
             beforeAt = null,

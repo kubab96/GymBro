@@ -173,7 +173,7 @@ private fun adviceIcon(advice: StoredAdvice): ImageVector = when (advice.kind) {
 fun adviceTitle(advice: StoredAdvice): String = when (advice.kind) {
     "WEIGHT_UP" -> "Większy ciężar"
     "WEIGHT_DOWN" -> "Zejdź z ciężaru"
-    "REPS_UP" -> "Szerszy zakres powtórzeń"
+    "REPS_UP" -> "Więcej powtórzeń"
     "SET_UP" -> "Dodatkowa seria"
     "SET_DOWN" -> "Seria mniej"
     "REPS_GOAL" -> "Cel na następny raz"
@@ -187,10 +187,10 @@ fun adviceTitle(advice: StoredAdvice): String = when (advice.kind) {
 fun adviceChange(item: PlanItem, advice: StoredAdvice): Pair<String, String>? = when (advice.kind) {
     "WEIGHT_UP", "WEIGHT_DOWN" -> {
         val reps = advice.repsTo?.takeIf { it != item.repsTo }
-        (fmtKg(item.targetKg) + " kg" + (reps?.let { " · ${item.repsFrom}-${item.repsTo}" } ?: "")) to
-            (fmtKg(advice.weightKg ?: 0.0) + " kg" + (reps?.let { " · ${item.repsFrom}-$it" } ?: ""))
+        (fmtKg(item.targetKg) + " kg" + (reps?.let { " × ${item.repsTo}" } ?: "")) to
+            (fmtKg(advice.weightKg ?: 0.0) + " kg" + (reps?.let { " × $it" } ?: ""))
     }
-    "REPS_UP" -> "${item.repsFrom}-${item.repsTo} powtórzeń" to "${item.repsFrom}-${advice.repsTo} powtórzeń"
+    "REPS_UP" -> "${item.repsTo}" to powtorzen(advice.repsTo ?: item.repsTo)
     "SET_UP", "SET_DOWN" -> plural(item.sets, "seria", "serie", "serii") to
         plural(advice.sets ?: item.sets, "seria", "serie", "serii")
     else -> null
@@ -200,13 +200,13 @@ fun adviceChange(item: PlanItem, advice: StoredAdvice): Pair<String, String>? = 
 fun adviceText(item: PlanItem, advice: StoredAdvice): String = when (advice.kind) {
     "WEIGHT_UP", "WEIGHT_DOWN" ->
         "ciężar ${fmtKg(item.targetKg)} na ${fmtKg(advice.weightKg ?: 0.0)} kg" +
-            // Skok przez przepaść cofa zakres wydłużony na czas przechodzenia.
+            // Skok przez przepaść cofa cel podniesiony na czas przechodzenia.
             advice.repsTo?.takeIf { it != item.repsTo }
-                ?.let { ", zakres ${item.repsFrom}-${item.repsTo} na ${item.repsFrom}-$it" }
+                ?.let { ", cel ${item.repsTo} na ${powtorzen(it)}" }
                 .orEmpty()
 
     "REPS_UP" ->
-        "zakres ${item.repsFrom}-${item.repsTo} na ${item.repsFrom}-${advice.repsTo}"
+        "cel ${item.repsTo} na ${powtorzen(advice.repsTo ?: item.repsTo)}"
 
     "SET_UP", "SET_DOWN" ->
         "serie ${item.sets} na ${advice.sets}"

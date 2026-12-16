@@ -1,5 +1,7 @@
 package pl.gymbro.data
 
+import kotlin.math.roundToInt
+
 /**
  * Model dziedzinowy aplikacji.
  *
@@ -134,6 +136,12 @@ data class StoredAdvice(
     val seen: Boolean = false
 )
 
+/** Cel powtórzeń, od którego zaczyna nowe ćwiczenie. */
+const val DEFAULT_REP_GOAL = 12
+
+/** Koniec skali przy wybieraniu celu powtórzeń. */
+const val MAX_REP_GOAL = 50
+
 data class PlanItem(
     val id: Long = 0,
     val planId: Long,
@@ -179,13 +187,35 @@ data class PlanItem(
     /** Krok ciężaru do plusa i minusa, gdy talerze nie rozstrzygają. */
     val step: Double get() = stepOrDefault(stepKg)
 
-    val repRange: String get() = if (repsFrom == repsTo) "$repsFrom" else "$repsFrom-$repsTo"
+    /**
+     * Cel powtórzeń w serii - jedyna liczba, którą widać.
+     *
+     * Zakres „8-12" na telefonie i jedna liczba na zegarku mówiły o tym samym
+     * inaczej. [repsFrom] została w bazie, bo bez niej progresja nie wie, od
+     * ilu powtórzeń zacząć na nowym ciężarze, ale na ekran już nie wychodzi.
+     */
+    val repGoal: String get() = "$repsTo"
+
+    /**
+     * Cel ustawiony ręcznie, razem z punktem startu: dwie trzecie celu.
+     *
+     * Dla dwunastu daje osiem, czyli to, co było w planach dotąd. Stałe
+     * „minus cztery" przy celu pięć schodziło do jednego powtórzenia.
+     *
+     * Ten sam cel niczego nie rusza: zatwierdzenie pokrętła bez zmiany
+     * przestawiałoby po cichu start ćwiczenia 12-15 na dziesięć.
+     */
+    fun withRepGoal(goal: Int): PlanItem {
+        val cel = goal.coerceIn(1, MAX_REP_GOAL)
+        if (hasRepRange && cel == repsTo) return this
+        return copy(repsFrom = (cel * 2 / 3.0).roundToInt().coerceAtLeast(1), repsTo = cel)
+    }
 
     /** Krótki opis zadania - pomija to, czego nie ustawiono. */
     val prescription: String
         get() = buildList {
             add("$sets ${if (sets == 1) "seria" else "serii"}")
-            if (hasRepRange) add("$repRange powt.")
+            if (hasRepRange) add("$repGoal powt.")
             if (hasRest) add("przerwa ${restSec / 60}:%02d".format(restSec % 60))
         }.joinToString(" · ")
 }

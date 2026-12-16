@@ -5,6 +5,7 @@ import org.junit.Test
 import pl.gymbro.data.Equipment
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.StoredAdvice
+import pl.gymbro.ui.adviceChange
 import pl.gymbro.ui.adviceText
 
 /**
@@ -42,7 +43,7 @@ class StoredAdviceTest {
     }
 
     @Test
-    fun `rozszerzenie zakresu nie rusza ciezaru ani serii`() {
+    fun `przyjecie rusza tylko cel`() {
         val src = withAdvice(StoredAdvice(kind = "REPS_UP", repsTo = 14))
         val out = ProgressionAdvisor.applyTo(src)
         assertEquals(14, out.repsTo)
@@ -83,13 +84,24 @@ class StoredAdviceTest {
             adviceText(item(), StoredAdvice(kind = "WEIGHT_UP", weightKg = 81.4))
         )
         assertEquals(
-            "zakres 8-12 na 8-14",
-            adviceText(item(), StoredAdvice(kind = "REPS_UP", repsTo = 14))
-        )
-        assertEquals(
             "serie 4 na 5",
             adviceText(item(), StoredAdvice(kind = "SET_UP", sets = 5))
         )
+    }
+
+    @Test
+    fun `dluzszy zakres pokazuje sam cel`() {
+        val a = StoredAdvice(kind = "REPS_UP", repsTo = 14)
+        assertEquals("cel 12 na 14 powtórzeń", adviceText(item(), a))
+        assertEquals("12" to "14 powtórzeń", adviceChange(item(), a))
+    }
+
+    @Test
+    fun `powrot celu razem ze skokiem tez bez zakresu`() {
+        val po = item().copy(repsTo = 14)
+        val a = StoredAdvice(kind = "WEIGHT_UP", weightKg = 90.0, repsTo = 12)
+        assertEquals("ciężar 80 na 90 kg, cel 14 na 12 powtórzeń", adviceText(po, a))
+        assertEquals("80 kg × 14" to "90 kg × 12", adviceChange(po, a))
     }
 
     @Test

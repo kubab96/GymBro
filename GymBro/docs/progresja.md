@@ -176,6 +176,21 @@ zmienia nic: 80 → 82,5 kg to dołożenie 1,25 na stronę, koszt 1.
 
 ## 4. Algorytm
 
+### Cel i punkt startu zamiast zakresu na ekranie (16.12.2026)
+
+Użytkownik widzi i ustawia jedną liczbę: **cel**, czyli górę zakresu
+(`repsTo`). Dół (`repsFrom`) został w regułach jako punkt startu po
+podwyżce i nie wychodzi na ekran jako zakres. Zapis „8-12" niżej znaczy:
+cel 12, start 8.
+
+- istniejące ćwiczenia zachowały swój dół, także nietypowy (przysiad 8-30)
+- ręczna zmiana celu liczy go od nowa: **dwie trzecie celu**, zaokrąglone,
+  nie mniej niż 1 (12 → 8, 10 → 7, 15 → 10, 6 → 4, 5 → 3)
+- przyjęta propozycja rusza sam cel
+
+Dwie trzecie to *konwencja*, dobrana tak, żeby dla dwunastu wyszło dotychczasowe
+osiem, a przy niskich celach start nie schodził do jednego powtórzenia.
+
 ### Historia liczy się osobno w każdej jednostce (16.12.2026)
 
 To samo ćwiczenie w dwóch jednostkach ma w planie inny ciężar, cel i liczbę

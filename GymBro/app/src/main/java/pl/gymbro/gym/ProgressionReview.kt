@@ -282,8 +282,8 @@ object ProgressionReview {
             "${fmt(advice.item.targetKg)} na ${fmt(advice.weightKg ?: 0.0)} kg"
 
         ProgressionAdvisor.Kind.REPS_UP ->
-            "zakres ${advice.item.repsFrom}-${advice.item.repsTo} " +
-                "na ${advice.item.repsFrom}-${advice.repsTo}"
+            "cel ${advice.item.repsTo} na " +
+                pl.gymbro.ui.plural(advice.repsTo ?: advice.item.repsTo, "powtórzenie", "powtórzenia", "powtórzeń")
 
         ProgressionAdvisor.Kind.SET_UP, ProgressionAdvisor.Kind.SET_DOWN ->
             "${advice.item.sets} na ${advice.sets} serie"

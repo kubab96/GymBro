@@ -175,6 +175,8 @@ Zasada naczelna doradcy: koszt milczenia jest wyższy niż koszt zbędnej propoz
 
 **Tryb progresji ćwiczenia (`ProgressMode`) obowiązuje w obu miejscach naraz** - w `ProgressionEngine` i w `ProgressionAdvisor`. Cztery tryby: pełna, bez ciężaru, bez powtórzeń, wyłączona; kod trybu leży w starej kolumnie `no_progress`, więc istniejących wartości nie wolno przenumerować. Blokada dotyczy dokładania - zejście z ciężaru zostaje w trybach częściowych.
 
+**Na telefonie stoi jeden cel powtórzeń, nie zakres** (`.ai/specs/SPEC-008-2026-12-16-jeden-cel-powtorzen.md`): widać `repsTo` (`PlanItem.repGoal`), a `repsFrom` to ukryty punkt startu po podwyżce, bez którego reguły nie działają. Ręczną zmianę celu zapisuj przez `PlanItem.withRepGoal`, nie samym `copy(repsTo = ...)` - inaczej start zostaje po starym celu.
+
 **Progresja liczy się osobno w każdej jednostce** (`.ai/specs/SPEC-007-2026-12-16-osobna-progresja-w-jednostce.md`): `recentSessionsForMany` bierze tylko treningi jednostki, której dotyczy pytanie. Unoszenie bokiem 3 × 12 w B i 4 × 15 w C na wspólnej historii cofało sobie nawzajem cele i nigdy nie potwierdzało podwyżki. Rekordy, wykresy i Progres zostają wspólne, bo to dalej jedno ćwiczenie.
 
 `PlateCalculator` rozróżnia dwa zastosowania, które łatwo pomylić: **wybierak** (`nextUp`/`nextDown`) musi dosięgnąć każdego osiągalnego ciężaru, a **propozycja** (`handyLadder`) preferuje progi wymagające najwyżej dwóch zmian talerzy. Zlanie ich w jedno odcina użytkownika od okrągłych liczb.
