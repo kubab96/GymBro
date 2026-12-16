@@ -98,6 +98,17 @@ object LiveSession {
         }
     }
 
+    /**
+     * Numer nowej serii w ćwiczeniu: o jeden wyżej niż najwyższy, pierwsza ma 1.
+     *
+     * Liczba serii się do tego nie nadaje: po usunięciu dwóch pierwszych
+     * z czterech nowa dostawała numer, który już był, i stawała przed starą
+     * ostatnią - a z ostatniej bierze się ciężar na następną serię. Jedna
+     * reguła dla telefonu i zegarka, bo zegarek numerował od zera i jego
+     * pierwsza seria nazywała się na telefonie „Seria 0".
+     */
+    fun nextSetIndex(sets: List<SetEntry>): Int = (sets.maxOfOrNull { it.setIndex } ?: 0) + 1
+
     /** Pierwsze nieukończone ćwiczenie, a gdy wszystkie zrobione - ostatnie. */
     fun firstUnfinished(states: List<ExerciseState>): Int {
         val i = states.indexOfFirst { !it.complete }

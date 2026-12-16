@@ -442,7 +442,7 @@ class WatchApi(context: Context) {
             SetEntry(
                 sessionId = session.id,
                 exerciseId = exerciseId,
-                setIndex = st.doneSets.size,
+                setIndex = LiveSession.nextSetIndex(st.doneSets),
                 weightKg = weight,
                 reps = reps,
                 rir = rir,

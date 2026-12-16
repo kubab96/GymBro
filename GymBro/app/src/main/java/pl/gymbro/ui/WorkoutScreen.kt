@@ -515,7 +515,7 @@ fun WorkoutScreen() {
                                 SetEntry(
                                     sessionId = s.id,
                                     exerciseId = st.item.exerciseId,
-                                    setIndex = st.doneSets.size + 1,
+                                    setIndex = LiveSession.nextSetIndex(st.doneSets),
                                     weightKg = w,
                                     reps = r,
                                     rir = rir,
