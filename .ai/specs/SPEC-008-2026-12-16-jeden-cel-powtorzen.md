@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-008 |
 | Data | 2026-12-16 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -138,3 +138,5 @@ TAK, tylko telefon:
 | 2026-12-16 | /runcheck | zielony. ✅ testy JVM 678, ✅ APK (`assembleDebug`). Schemat bazy i zegarek nie dotyczą. Ręcznie na telefonie zostają widoki z K1 i regulator z K2. Telefon niepodłączony |
 | 2026-12-16 | /commit | przy przeglądzie diffu: zatwierdzenie pokrętła bez zmiany celu przeliczało dolną granicę (12-15 → 10-15); `withRepGoal` z tym samym celem nic nie robi, nowy test |
 | 2026-12-16 | /runcheck | po poprawce zielony. ✅ testy JVM 679, ✅ APK (`assembleDebug`) |
+| 2026-12-16 | /commit | reviewer: APPROVED; commit `bc9382a` |
+| 2026-12-16 | /merge | `origin/master` bez obcych commitów, push na `origin/master`; status `done` |
