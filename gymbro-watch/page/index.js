@@ -10,6 +10,7 @@ import {
   setWakeUpRelaunch, pauseDropWristScreenOff, resetDropWristScreenOff
 } from '@zos/display'
 import { LocalStorage } from '@zos/storage'
+import { connectStatus } from '@zos/ble'
 import {
   HeartRate, Calorie, Vibrator,
   VIBRATOR_SCENE_DURATION_LONG, VIBRATOR_SCENE_DURATION
@@ -236,11 +237,14 @@ const NAZWY_WIDOKOW = {
 }
 
 const REQUEST_TIMEOUT_MS = 8000
-// Ponawianie wysylki: od pieciu sekund, z podwajaniem, do dwoch minut.
-// Stale pytanie martwego telefonu co piec sekund obciaza zegarek do konca
-// treningu, a telefon i tak nie wroci szybciej, niz go wlaczysz.
+// Ponawianie wysylki: od pieciu sekund, z podwajaniem, do pietnastu. Pilot na
+// telefonie wstaje po kilku sekundach, a otwarcie samego Zepp nie daje
+// zegarkowi zadnego znaku - dluzszy odstep trzymal serie na zegarku dlugo po
+// tym, jak telefon znow sluchal. Poza treningiem bylo to do dwoch minut
+// i zaleglosc po treningu wygladala na zacieta. Przy pustej kolejce nie
+// ponawia sie nic.
 const DRAIN_MIN_MS = 5000
-const DRAIN_MAX_MS = 120000
+const DRAIN_MAX_MS = 15000
 // Po ilu godzinach trening i niewyslane polecenia sa juz nieaktualne.
 // Ta sama granica, ktora telefon stosuje do porzuconych sesji: po niej
 // zamyka je na ostatniej serii, wiec dosylanie czegokolwiek nie ma sensu.
@@ -272,11 +276,6 @@ const WYSYLKA_MS = 2500
 // zaleglosc z czasu bez lacznosci jest zawsze stara i jej ponowienia szlyby
 // wtedy w srodek klikania.
 const WYSYLKA_MAX_MS = 5000
-// Sufit ponawiania w trakcie treningu. Pilot na telefonie wstaje dzis po kilku
-// sekundach (powiazanie z zegarkiem, autostart), a dwie minuty czekania
-// trzymaly serie na zegarku dlugo po tym, jak telefon znow sluchal. Bez
-// treningu zostaje DRAIN_MAX_MS - wtedy nic nie goni.
-const DRAIN_MAX_TRENING_MS = 15000
 // Ile numerow potwierdzonych serii pamietamy - tyle, ile da sie jeszcze
 // poprawic albo opisac zapasem z ekranu, ktory je pokazuje.
 const ACKED_MAX = 40
@@ -1569,6 +1568,7 @@ Page({
         !this.state.message) {
         this.askUnits()
       }
+      this.pilnujPowrotu()
       // Zegar tylko pilnuje, żeby kolejka miała umówioną próbę. Samo
       // ponawianie chodzi własnym rytmem, z rosnącym odstępem.
       if (this.tickCount % 5 === 0 && (this.state.outbox || []).length) {
@@ -4707,7 +4707,7 @@ Page({
       }
 
       messageBuilder
-        .request({ method: method, params: params || {} })
+        .request({ method: method, params: params || {} }, { timeout: REQUEST_TIMEOUT_MS })
         .then(koniec(resolve))
         .catch(koniec(reject))
     })
@@ -4905,12 +4905,35 @@ Page({
   /** Telefon milczy - pytamy rzadziej, zamiast dobijać się w kółko. */
   niePoszlo() {
     this.setOffline(true)
-    // W trakcie treningu nizszy sufit - patrz DRAIN_MAX_TRENING_MS.
-    const sufit = this.state.data && this.state.data.active ? DRAIN_MAX_TRENING_MS : DRAIN_MAX_MS
     this.drainWait = Math.min(
-      Math.max(DRAIN_MIN_MS, (this.drainWait || 0) * 2), sufit
+      Math.max(DRAIN_MIN_MS, (this.drainWait || 0) * 2), DRAIN_MAX_MS
     )
     this.scheduleDrain(this.drainWait)
+  },
+
+  /**
+   * Bluetooth wrocil - zaleglosc idzie od razu, bez czekania na umowiona probe.
+   *
+   * Pytamy tylko wtedy, gdy cos czeka. Stan Bluetooth nie mowi, czy dziala
+   * Zepp, wiec zwykle ponawianie zostaje obok.
+   */
+  pilnujPowrotu() {
+    if (!(this.state.outbox || []).length) {
+      this.btBrak = false
+      return
+    }
+    let jest = true
+    try { jest = connectStatus() !== false } catch (e) {}
+    if (!jest) {
+      this.btBrak = true
+      return
+    }
+    // Proba sprzed powrotu jeszcze wisi: poczekamy na jej koniec, inaczej
+    // umowilaby po sobie zwykly odstep i powrot przeszedlby niezauwazony.
+    if (!this.btBrak || this.draining) return
+    this.btBrak = false
+    this.drainWait = 0
+    this.wyslijZaraz()
   },
 
   /** Wyniki od telefonu: kolejka krótsza, stan aktualny. */

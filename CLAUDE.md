@@ -131,7 +131,8 @@ Wyjątkiem jest **reakcja ekranu**: licznik podbija się lokalnie od razu, żąd
 
 Zegarek działa, gdy telefon jest wyłączony albo poza zasięgiem:
 
-- **kolejka wyjściowa** w `@zos/storage` z ponawianiem od 5 s z podwajaniem - do 15 s w trakcie treningu (`DRAIN_MAX_TRENING_MS`; pilot na telefonie wstaje dziś po kilku sekundach), do 2 min bez treningu
+- **kolejka wyjściowa** w `@zos/storage` z ponawianiem od 5 s z podwajaniem, najwyżej co 15 s (`DRAIN_MAX_MS`), w treningu i po nim. Powrót Bluetooth (`pilnujPowrotu`, odczyt `connectStatus` co sekundę tylko przy niepustej kolejce) wysyła od razu
+- **powitanie z Zepp ponawia każde żądanie, dopóki Zepp nie odpowie** (`przywitaj` w `shared/message.js`). Szło raz, przy starcie aplikacji: 16.12 zegarek wstał bez łączności z Zepp i 26 poleceń stało, dopóki ktoś nie otworzył aplikacji od nowa. Limit żądania obejmuje też czekanie na powitanie, żeby stare próby nie leciały naraz po powrocie. Po żądaniu bez odpowiedzi następne wita się od nowa, ale stary port zostaje jako zapas (1,5 s) - nie wiadomo, czy Zepp odpowiada na drugie powitanie. `check.js` z `MESSAGE=ścieżka` puszcza te scenariusze na innej wersji `message.js`
 - każde polecenie ma `cid`; telefon trzyma LRU ostatnich 200 w pamięci
 - sesja założona na zegarku ma `local_id` z unikalnym indeksem częściowym w bazie - to **trwała** ochrona przed duplikatem, gdy telefon odpowie po restarcie
 - **zaległa kolejka nigdy nie jest wyrzucana** - baza na telefonie to jedyna kopia historii, więc trening dojeżdża choćby po dobie. Po 8 godzinach (`STALE_AFTER_MS`, ta sama granica po obu stronach) zakończenie na godzinie ostatniego polecenia dostaje **ostatni START bez FINISH po nim** (nie: kolejka bez żadnego FINISH - przy dwóch treningach koniec pierwszego „zamykał" porzucony drugi), żeby zaległy trening nie dojechał jako trwający

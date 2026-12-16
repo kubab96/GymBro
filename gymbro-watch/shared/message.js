@@ -1,6 +1,6 @@
 import { EventBus } from '@zos/utils'
 import { log as Logger } from '@zos/utils'
-import { Deferred, timeout } from './defer'
+import { Deferred } from './defer'
 import { json2buf, buf2json, bin2hex, str2buf, buf2str } from './data'
 
 let logger
@@ -215,6 +215,12 @@ class SessionMgr {
   }
 }
 
+// Nie wczesniej niz tyle po poprzednim powitaniu wysylamy nastepne. Pierwsze
+// zadanie pada zaraz po starcie, gdy odpowiedz na powitanie jest w drodze.
+const POWITANIE_ODSTEP_MS = 1000
+// Ile zadanie czeka na odnowione powitanie, zanim sprobuje starym portem.
+const STARY_PORT_MS = 1500
+
 export class MessageBuilder extends EventBus {
   constructor(
     { appId = 0, appDevicePort = 20, appSidePort = 0, ble = undefined } = {
@@ -238,6 +244,10 @@ export class MessageBuilder extends EventBus {
     this.tempBuf = null
     this.shakeTask = Deferred()
     this.waitingShakePromise = this.shakeTask.promise
+    // Czy Zepp odpowiedzial na ostatnie powitanie i ktore ono bylo z kolei.
+    this.uscisnieta = false
+    this.nrUscisku = 0
+    this.ostatniePowitanie = 0
     this.sessionMgr = new SessionMgr()
   }
 
@@ -276,7 +286,9 @@ export class MessageBuilder extends EventBus {
         this.onFragmentData(data)
       })
 
-    this.sendShake()
+    // Bez Bluetooth wysylka rzuca wyjatek, a ten wychodzil z onCreate.
+    // Powitanie ponowi pierwsze zadanie - patrz [przywitaj].
+    try { this.przywitaj() } catch (e) {}
     cb && cb(this)
   }
 
@@ -345,7 +357,9 @@ export class MessageBuilder extends EventBus {
       version: MessageVersion.Version1,
       type: MessageType.Shake,
       port1: this.appDevicePort,
-      port2: this.appSidePort,
+      // Zawsze zero, takze przy ponownym: stary port nalezy do uslugi,
+      // ktorej moze juz nie byc.
+      port2: 0,
       appId: this.appId,
       extra: 0,
       payload: Buffer.from([this.appId])
@@ -353,10 +367,48 @@ export class MessageBuilder extends EventBus {
   }
 
   sendShake() {
-    if (this.appSidePort === 0) {
-      const shake = this.buildShake()
-      this.sendMsg(shake)
-    }
+    const shake = this.buildShake()
+    this.sendMsg(shake)
+  }
+
+  /**
+   * Powitanie z Zepp, dopoki nie odpowie.
+   *
+   * Szlo raz, przy starcie aplikacji. Gdy Zepp akurat nie dzialal albo
+   * Bluetooth byl wylaczony, kazde nastepne zadanie czekalo na odpowiedz,
+   * ktora nie mogla przyjsc - 16.12 caly trening stal na zegarku, dopoki
+   * ktos nie otworzyl aplikacji od nowa. Wlasnego zegara tu nie ma: wola to
+   * kazde zadanie, wiec tempo nadaje ponawianie kolejki.
+   */
+  przywitaj() {
+    if (this.uscisnieta) return
+    const teraz = Date.now()
+    if (this.ostatniePowitanie && teraz - this.ostatniePowitanie < POWITANIE_ODSTEP_MS) return
+    this.sendShake()
+    this.ostatniePowitanie = teraz
+  }
+
+  potwierdzUscisk() {
+    if (this.uscisnieta) return
+    this.uscisnieta = true
+    this.nrUscisku++
+    this.shakeTask.resolve()
+  }
+
+  /**
+   * Zadanie wyszlo i nie wrocilo: Zepp mogl pasc i wstac z innym portem,
+   * wiec przed nastepnym witamy sie od nowa. Port zostaje, bo po nim
+   * poznajemy odpowiedzi na to, co jest jeszcze w drodze.
+   *
+   * @param nr uscisk, ktorym szlo zadanie - spozniony budzik starego nie
+   *           moze zerwac nowego, juz dzialajacego.
+   */
+  zerwijUscisk(nr) {
+    if (!this.uscisnieta || nr !== this.nrUscisku) return
+    this.uscisnieta = false
+    this.ostatniePowitanie = 0
+    this.shakeTask = Deferred()
+    this.waitingShakePromise = this.shakeTask.promise
   }
 
   buildClose() {
@@ -850,7 +902,7 @@ export class MessageBuilder extends EventBus {
     if (data.flag === MessageFlag.App && data.type === MessageType.Shake) {
       this.appSidePort = data.port2
       logger.debug('appSidePort=>', data.port2)
-      this.shakeTask.resolve()
+      this.potwierdzUscisk()
     } else if (data.flag === MessageFlag.App && data.type === MessageType.Data && data.port2 === this.appSidePort) {
       this.emit('message', data.payload)
       this.emit('read', data)
@@ -915,15 +967,20 @@ export class MessageBuilder extends EventBus {
    * @returns
    */
   request(data, opts) {
-    const _request = () => {
-      const defaultOpts = {
-        timeout: 60000,
-        contentType: 'json',
-        dataType: 'json'
-      }
+    opts = Object.assign({
+      timeout: 60000,
+      contentType: 'json',
+      dataType: 'json'
+    }, opts)
+
+    return new Promise((resolve, reject) => {
       const requestId = genTraceId()
-      const defer = Deferred()
-      opts = Object.assign(defaultOpts, opts)
+      let zamkniete = false
+      let wyslane = false
+      let sluchaja = false
+      let zapas = null
+      // Ktorym usciskiem poszlo zadanie - patrz [zerwijUscisk].
+      let uscisk = 0
 
       // Oba nasluchy zadania znikaja razem, jak sie ono skonczy. Dotad nasluch
       // bledu zostawal po kazdym zadaniu bez odpowiedzi (parametr przeslanial
@@ -931,12 +988,29 @@ export class MessageBuilder extends EventBus {
       // nieudanym wyslaniu zostawaly oba - z telefonem poza zasiegiem przez
       // cala godzine treningu, co kilkanascie sekund.
       const sprzataj = () => {
+        if (!sluchaja) return
+        sluchaja = false
         this.off('response', transact)
         this.off('error', blad)
       }
 
+      const zamknij = () => {
+        if (zamkniete) return false
+        zamkniete = true
+        clearTimeout(budzik)
+        if (zapas) clearTimeout(zapas)
+        return true
+      }
+
+      const odrzuc = (powod) => {
+        if (!zamknij()) return
+        sprzataj()
+        reject(powod)
+      }
+
       const blad = (powod) => {
-        defer.reject(powod)
+        if (!zamknij()) return
+        reject(powod)
         // Po rozeslaniu bledu, nie w jego trakcie: wyjecie nasluchu z listy,
         // po ktorej emit wlasnie idzie, pomijalo nastepne czekajace zadanie.
         setTimeout(sprzataj, 0)
@@ -945,83 +1019,95 @@ export class MessageBuilder extends EventBus {
       const transact = ({ traceId, payload, dataType }) => {
         this.errorIfBleDisconnect()
         DEBUG && logger.debug('traceId=>%d payload=>%s', traceId, payload.toString('hex'))
-        if (traceId === requestId) {
-          let result
-          switch (dataType) {
-            case MessagePayloadDataTypeOp.TEXT:
-              result = buf2str(payload)
-              break
-            case MessagePayloadDataTypeOp.BIN:
-              result = payload
-              break
-            case MessagePayloadDataTypeOp.JSON:
-              result = buf2json(payload)
-              break
-            default: // text
-              result = buf2str(payload)
-              break
-          }
-          DEBUG && logger.debug('request id=>%d payload=>%j', requestId, data)
-          DEBUG && logger.debug('response id=>%d payload=>%j', requestId, result)
-
-          sprzataj()
-          defer.resolve(result)
+        if (traceId !== requestId || zamkniete) return
+        let result
+        switch (dataType) {
+          case MessagePayloadDataTypeOp.TEXT:
+            result = buf2str(payload)
+            break
+          case MessagePayloadDataTypeOp.BIN:
+            result = payload
+            break
+          case MessagePayloadDataTypeOp.JSON:
+            result = buf2json(payload)
+            break
+          default: // text
+            result = buf2str(payload)
+            break
         }
-      }
+        DEBUG && logger.debug('request id=>%d payload=>%j', requestId, data)
+        DEBUG && logger.debug('response id=>%d payload=>%j', requestId, result)
 
-      this.on('response', transact)
-      this.on('error', blad)
-      try {
-        if (Buffer.isBuffer(data)) {
-          this.sendBuf({
-            requestId,
-            buf: data,
-            type: MessagePayloadType.Request,
-            contentType: MessagePayloadDataTypeOp.BIN,
-            dataType: getDataType(opts.dataType)
-          })
-        } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-          this.sendBuf({
-            requestId,
-            buf: Buffer.from(data),
-            type: MessagePayloadType.Request,
-            contentType: MessagePayloadDataTypeOp.BIN,
-            dataType: getDataType(opts.dataType)
-          })
-        } else {
-          this.sendJson({
-            requestId,
-            json: data,
-            type: MessagePayloadType.Request,
-            contentType: MessagePayloadDataTypeOp.JSON,
-            dataType: getDataType(opts.dataType)
-          })
-        }
-      } catch (e) {
+        zamknij()
         sprzataj()
-        throw e
+        // Odpowiedz przyszla, wiec port jest dobry - takze ten sprzed ciszy.
+        this.potwierdzUscisk()
+        resolve(result)
       }
 
-      let hasReturned = false
-
-      return Promise.race([
-        timeout(opts.timeout, (resolve, reject) => {
-          if (hasReturned) {
-            return resolve()
+      const wyslij = () => {
+        // Spoznione powitanie nie moze wypuscic prob, ktore dawno wygasly.
+        // Zbieraly sie co kilkanascie sekund i po powrocie lacznosci lecialy
+        // wszystkie naraz, kazda z ta sama paczka serii.
+        if (zamkniete || wyslane) return
+        wyslane = true
+        uscisk = this.nrUscisku
+        sluchaja = true
+        this.on('response', transact)
+        this.on('error', blad)
+        try {
+          if (Buffer.isBuffer(data)) {
+            this.sendBuf({
+              requestId,
+              buf: data,
+              type: MessagePayloadType.Request,
+              contentType: MessagePayloadDataTypeOp.BIN,
+              dataType: getDataType(opts.dataType)
+            })
+          } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+            this.sendBuf({
+              requestId,
+              buf: Buffer.from(data),
+              type: MessagePayloadType.Request,
+              contentType: MessagePayloadDataTypeOp.BIN,
+              dataType: getDataType(opts.dataType)
+            })
+          } else {
+            this.sendJson({
+              requestId,
+              json: data,
+              type: MessagePayloadType.Request,
+              contentType: MessagePayloadDataTypeOp.JSON,
+              dataType: getDataType(opts.dataType)
+            })
           }
+        } catch (e) {
+          odrzuc(e)
+        }
+      }
 
-          DEBUG && logger.error(`request timeout in ${opts.timeout}ms error=> %d data=> %j`, requestId, data)
-          sprzataj()
+      // Limit obejmuje tez czekanie na powitanie. Liczony dopiero od wyslania
+      // nie ruszal nigdy, gdy Zepp nie odpowiedzial przy starcie aplikacji.
+      const budzik = setTimeout(() => {
+        DEBUG && logger.error(`request timeout in ${opts.timeout}ms error=> %d data=> %j`, requestId, data)
+        if (wyslane) this.zerwijUscisk(uscisk)
+        odrzuc(Error(`Timed out in ${opts.timeout}ms.`))
+      }, opts.timeout)
 
-          reject(Error(`Timed out in ${opts.timeout}ms.`))
-        }),
-        defer.promise.finally(() => {
-          hasReturned = true
-        })
-      ])
-    }
-
-    return this.waitingShakePromise.then(_request)
+      try {
+        this.przywitaj()
+      } catch (e) {
+        odrzuc(e)
+        return
+      }
+      // Port znamy, tylko po ciszy nie jestesmy go pewni. Nie wiadomo, czy
+      // Zepp odpowiada na drugie powitanie - bez tego zapasu jedna zgubiona
+      // odpowiedz zrywalaby dzialajace polaczenie do restartu aplikacji.
+      if (!this.uscisnieta && this.appSidePort !== 0) {
+        zapas = setTimeout(wyslij, STARY_PORT_MS)
+      }
+      this.waitingShakePromise.then(wyslij)
+    })
   }
 
   requestCb(data, opts, cb) {

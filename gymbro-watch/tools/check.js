@@ -618,7 +618,10 @@ function makePhone() {
  * po nieudanych żądaniach nie były nigdzie widoczne.
  */
 function loadMessage() {
-  const czytaj = (plik) => fs.readFileSync(path.join(__dirname, '..', 'shared', plik), 'utf8')
+  // MESSAGE=sciezka puszcza te same scenariusze na starej wersji, jak STRONA.
+  const gdzie = (plik) => (plik === 'message.js' && process.env.MESSAGE) ||
+    path.join(__dirname, '..', 'shared', plik)
+  const czytaj = (plik) => fs.readFileSync(gdzie(plik), 'utf8')
     .replace(/^import.*$/gm, '').replace(/^export /gm, '')
   const zegary = []
   class Szyna {
@@ -641,10 +644,12 @@ function loadMessage() {
     (id) => { if (zegary[id - 1]) zegary[id - 1].zywy = false },
     true
   )
-  const most = { tryb: 'ok' }
+  // Tryby: 'ok', 'glucha' (wita sie, ale na zadania milczy), 'milczy' (Zepp nie
+  // dziala: nie ma nawet powitania), 'zerwany' (Bluetooth wylaczony).
+  const most = { tryb: 'ok', port: 77, wDrodze: [], powitania: 0, zadania: 0, odpowiedz: () => ({ ok: true }) }
   let odbierz = null
   const ramka = (type, payload) => most.builder.buildBin({
-    flag: 1, version: 1, type: type, port1: 20, port2: 77, appId: 1, extra: 0, payload: payload
+    flag: 1, version: 1, type: type, port1: 20, port2: most.port, appId: 1, extra: 0, payload: payload
   })
   const ble = {
     createConnect(cb) { odbierz = cb },
@@ -653,23 +658,31 @@ function loadMessage() {
       if (most.tryb === 'zerwany') return false
       const b = Buffer.from(buf)
       if (b.readUInt16LE(2) === 1) {
+        most.powitania++
+        if (most.tryb === 'milczy' || most.bezDrugiego) return true
         setImmediate(() => odbierz(0, ramka(1, Buffer.from([1]))))
         return true
       }
-      if (most.tryb === 'glucha') return true
+      most.zadania++
+      // Ramka na port uslugi, ktorej juz nie ma, nie trafia do nikogo.
+      if (b.readUInt16LE(6) !== most.port) return true
       const p = most.builder.readPayload(b.subarray(16))
-      const tresc = m.json2buf({ ok: true })
+      const tresc = m.json2buf(most.odpowiedz(JSON.parse(Buffer.from(p.payload).toString('utf8'))))
       const odp = most.builder.buildPayload({
         traceId: p.traceId, spanId: 1, seqId: 1, totalLength: tresc.length,
         type: 2, opCode: 1, payload: tresc, contentType: 2, dataType: 2
       })
-      setImmediate(() => odbierz(0, ramka(4, odp)))
+      const oddaj = () => odbierz(0, ramka(4, odp))
+      // Odpowiedz policzona, ale nie doszla - scenariusz moze ja puscic pozniej.
+      if (most.tryb !== 'ok') most.wDrodze.push(oddaj)
+      else setImmediate(oddaj)
       return true
     }
   }
   most.builder = new m.MessageBuilder({ appId: 1, appDevicePort: 20, appSidePort: 0, ble: ble })
   most.nasluchy = () => ['response', 'error'].reduce((n, t) => n + (most.builder.map.get(t) || []).length, 0)
-  most.budziki = () => zegary.filter((z) => z.zywy).forEach((z) => { z.zywy = false; z.fn() })
+  most.budziki = (ms) => zegary.filter((z) => z.zywy && (!ms || z.ms === ms))
+    .forEach((z) => { z.zywy = false; z.fn() })
   return most
 }
 
@@ -739,8 +752,10 @@ function loadPage(phone) {
   const Page = (object) => { captured = object }
 
   const messageBuilder = {
-    request(req) {
+    request(req, opts) {
       handlers.zadania = (handlers.zadania || 0) + 1
+      // Prawdziwy message.js na zaslepce Bluetooth - patrz [loadMessage].
+      if (phone.most) return phone.most.builder.request(req, opts)
       // Glucha strona nie odpowiada ani bledem - obietnica wisi.
       if (phone.glucha) return new Promise(() => {})
       // Zepp dziala, ale GymBro na telefonie nie slucha: usluga towarzyszaca
@@ -814,7 +829,7 @@ function loadPage(phone) {
     'KEY_HOME', 'KEY_BACK', 'KEY_SELECT', 'KEY_EVENT_CLICK',
     'setPageBrightTime', 'resetPageBrightTime',
     'setWakeUpRelaunch', 'pauseDropWristScreenOff', 'resetDropWristScreenOff',
-    'LocalStorage',
+    'LocalStorage', 'connectStatus',
     'HeartRate', 'Calorie', 'Vibrator',
     'VIBRATOR_SCENE_SHORT_LIGHT', 'VIBRATOR_SCENE_SHORT_MIDDLE',
     'VIBRATOR_SCENE_SHORT_STRONG', 'VIBRATOR_SCENE_DURATION',
@@ -831,7 +846,10 @@ function loadPage(phone) {
     KEY_HOME, KEY_BACK, KEY_SELECT, KEY_EVENT_CLICK,
     () => {}, () => {},
     (o) => { handlers.relaunch = o }, (o) => { handlers.dropWrist = o }, () => {},
-    LocalStorage,
+    LocalStorage, () => {
+      handlers.pytaniaBt = (handlers.pytaniaBt || 0) + 1
+      return phone.bt !== false
+    },
     HeartRate, Calorie, Vibrator,
     VIBRATOR_SCENE_SHORT_LIGHT, VIBRATOR_SCENE_SHORT_MIDDLE,
     VIBRATOR_SCENE_SHORT_STRONG, VIBRATOR_SCENE_DURATION,
@@ -2527,18 +2545,19 @@ async function main() {
   const odstep2 = page.drainWait
   ok('kolejna nieudana proba wydluza odstep', odstep2 > odstep1,
     odstep1 + ' -> ' + odstep2)
-  ok('odstep nie rosnie w nieskonczonosc', odstep2 <= 120000, String(odstep2))
+  ok('odstep nie rosnie w nieskonczonosc', odstep2 <= 15000, String(odstep2))
   // W trakcie treningu sufit 15 s: pilot na telefonie wstaje po kilku
   // sekundach, a dwie minuty czekania trzymaly serie dlugo po jego powrocie.
   const trwa = !!(page.state.data && page.state.data.active)
   for (let i = 0; i < 6; i++) await cisza()
   ok('w treningu ponawianie najwyzej co 15 s', trwa && page.drainWait === 15000,
     (trwa ? 'trening' : 'bez treningu') + ', odstep ' + page.drainWait)
-  // Bez treningu nic nie goni - dalej do dwoch minut.
+  // Poza treningiem tak samo: do dwoch minut zaleglosc po treningu stala,
+  // choc telefon juz sluchal, i wygladala na zacieta.
   const dane = page.state.data
   page.state.data = null
   for (let i = 0; i < 6; i++) page.niePoszlo()
-  ok('bez treningu ponawianie dalej do 2 min', page.drainWait === 120000, String(page.drainWait))
+  ok('bez treningu tez najwyzej co 15 s', page.drainWait === 15000, String(page.drainWait))
   page.state.data = dane
   if (page.drainTimer) {
     handlers.zegary[page.drainTimer - 1].zywy = false
@@ -5275,12 +5294,213 @@ async function main() {
     m.tryb = 'glucha'
     odrzucone = 0
     for (let i = 0; i < 4; i++) m.builder.request({ i: i }).catch(() => { odrzucone++ })
-    await flush()
+    await flush(); await flush()
     m.builder.emit('error', new Error('zerwane'))
     await flush()
     ok('blad odrzuca kazde czekajace zadanie', odrzucone === 4, String(odrzucone))
     m.budziki()
     ok('i po nim zero nasluchow', m.nasluchy() === 0, String(m.nasluchy()))
+  }
+
+  // 16.12 zegarek wstal, gdy Zepp nie dzialal, i 26 polecen czekalo, dopoki
+  // ktos nie otworzyl aplikacji od nowa.
+  const mija = async (n) => { for (let i = 0; i < (n || 4); i++) await flush() }
+  // Jedna proba, ktora nie dostaje odpowiedzi i wygasa po osmiu sekundach.
+  const nieudana = async (m) => {
+    let blad = null
+    m.builder.request({ method: 'SET' }, { timeout: 8000 }).catch((e) => { blad = e || true })
+    await mija()
+    m.budziki(1500)
+    await mija()
+    jump(8000)
+    m.budziki(8000)
+    await mija()
+    return blad
+  }
+  const udana = async (m) => {
+    let odp = null
+    m.builder.request({ method: 'SET' }, { timeout: 8000 }).then((o) => { odp = o }, () => {})
+    await mija()
+    return !!odp && odp.ok === true
+  }
+  const polacz = (m) => {
+    try { m.builder.connect(); return true } catch (e) { return false }
+  }
+
+  section('Powitanie po starcie bez Bluetooth')
+  {
+    const m = loadMessage()
+    m.tryb = 'zerwany'
+    ok('start bez Bluetooth nie rzuca wyjatku', polacz(m))
+    ok('proba bez Bluetooth konczy sie bledem', !!(await nieudana(m)))
+    m.tryb = 'ok'
+    jump(5000)
+    ok('po powrocie Bluetooth nastepna proba przechodzi', await udana(m))
+    ok('wystarczylo jedno powitanie', m.powitania === 1, String(m.powitania))
+  }
+  {
+    const m = loadMessage()
+    m.tryb = 'milczy'
+    polacz(m)
+    ok('proba przy niedzialajacym Zepp wygasa', !!(await nieudana(m)))
+    m.tryb = 'ok'
+    jump(5000)
+    ok('Zepp wstaje i nastepna proba przechodzi', await udana(m))
+  }
+
+  {
+    const m = loadMessage()
+    polacz(m)
+    let przeszlo = 0
+    for (let i = 0; i < 20; i++) {
+      if (await udana(m)) przeszlo++
+      jump(120000)
+    }
+    ok('zwykly trening: wszystko przechodzi na jednym powitaniu',
+      przeszlo === 20 && m.powitania === 1 && m.zadania === 20,
+      przeszlo + ' / ' + m.powitania + ' / ' + m.zadania)
+  }
+
+  section('Stare proby nie leca po powitaniu')
+  {
+    const m = loadMessage()
+    m.tryb = 'milczy'
+    polacz(m)
+    let wygasle = 0
+    for (let i = 0; i < 10; i++) {
+      if (await nieudana(m)) wygasle++
+      jump(15000)
+    }
+    ok('dziesiec prob wygasa, choc powitania nie bylo', wygasle === 10, String(wygasle))
+    m.tryb = 'ok'
+    m.zadania = 0
+    ok('biezaca proba przechodzi', await udana(m))
+    ok('i tylko ona idzie w eter', m.zadania === 1, m.zadania + ' ramek')
+    m.budziki()
+    await mija()
+    ok('po starych nie zostaje zaden nasluch', m.nasluchy() === 0, String(m.nasluchy()))
+  }
+
+  section('Zepp wstaje z innym portem')
+  {
+    const m = loadMessage()
+    polacz(m)
+    await mija()
+    ok('najpierw dziala', await udana(m))
+    m.port = 78
+    ok('zadanie na stary port wygasa', !!(await nieudana(m)))
+    jump(5000)
+    ok('nastepne trafia na nowy', await udana(m))
+    // Zepp, ktory na drugie powitanie nie odpowiada, ale slucha dalej.
+    m.tryb = 'glucha'
+    await nieudana(m)
+    m.tryb = 'ok'
+    m.bezDrugiego = true
+    jump(5000)
+    let odp = null
+    m.builder.request({ method: 'SET' }, { timeout: 8000 }).then((o) => { odp = o }, () => {})
+    await mija()
+    m.budziki(1500)
+    await mija()
+    ok('bez odpowiedzi na powitanie proba idzie starym portem', !!odp && odp.ok === true)
+    const powitania = m.powitania
+    ok('i polaczenie znow jest pewne', await udana(m) && m.powitania === powitania)
+  }
+  {
+    // Odpowiedz na zadanie w drodze, gdy inne wlasnie wygaslo.
+    const m = loadMessage()
+    polacz(m)
+    await mija()
+    m.tryb = 'glucha'
+    let odp = null
+    m.builder.request({ method: 'STATE' }, { timeout: 60000 }).then((o) => { odp = o }, () => {})
+    await mija()
+    ok('zadanie czeka na odpowiedz', m.wDrodze.length === 1)
+    await nieudana(m)
+    m.wDrodze[0]()
+    await mija()
+    ok('odpowiedz w drodze dochodzi mimo zerwanego uscisku', !!odp && odp.ok === true)
+  }
+
+  section('Powrot Bluetooth nie czeka na odstep')
+  {
+    const { page: q, handlers: h } = await swieza()
+    q.startUnit(0)
+    await mija()
+    await suszW(q, h)
+    phone.setGlucha(true)
+    await seriaW(q)
+    q.ostatniDotyk = 0
+    for (let i = 0; i < 4; i++) { q.draining = false; q.niePoszlo() }
+    ok('odstep urosl do 15 s', q.drainWait === 15000, String(q.drainWait))
+    const przed = h.zadania
+    phone.bt = false
+    q.pilnujPowrotu()
+    await mija()
+    ok('bez Bluetooth nic nie rusza', h.zadania === przed, (h.zadania - przed) + ' zadan')
+    phone.setGlucha(false)
+    phone.bt = true
+    // Przez zegar sekundowy strony, nie wprost - to on ma zauwazyc powrot.
+    const zegar = h.zegary[q.clockTimer - 1]
+    jump(1000)
+    zegar.zywy = false
+    zegar.fn()
+    await mija()
+    ok('powrot Bluetooth wysyla od razu', h.zadania > przed && !(q.state.outbox || []).length, kolejka(q))
+    const pytania = h.pytaniaBt
+    for (let i = 0; i < 20; i++) q.pilnujPowrotu()
+    ok('przy pustej kolejce o Bluetooth nikt nie pyta', h.pytaniaBt === pytania)
+    ok('i zadna proba nie jest umowiona', !q.drainTimer)
+    zgas(q, h)
+  }
+
+  section('Zaleglosc po powrocie')
+  // Caly trening bez Zepp, na prawdziwym message.js.
+  {
+    const m = loadMessage()
+    m.builder.chunkSize = 1e6
+    m.odpowiedz = (req) => ({ data: phone.request(req) })
+    const zapisane = () => Object.keys(phone.wpisy).reduce((n, k) => n + phone.wpisy[k].length, 0)
+    m.tryb = 'milczy'
+    const r0 = await swieza()
+    const q = r0.page
+    const h = r0.handlers
+    polacz(m)
+    phone.most = m
+    q.startUnit(0)
+    await mija()
+    const wKolejce = () => (q.state.outbox || []).length
+    // Plan z palca (trzy cwiczenia po dwie serie), potem dodatkowe do 26 polecen.
+    for (let i = 0; i < 6; i++) await seriaW(q)
+    const wzor = (q.state.outbox || []).filter((x) => x.m === 'SET').pop().p
+    for (let i = 0; i < 18; i++) {
+      jump(60000)
+      q.queue('SET', {
+        exerciseId: wzor.exerciseId, weight: wzor.weight, reps: wzor.reps, doneAt: Date.now()
+      })
+    }
+    q.finishWorkout()
+    await mija()
+    const sety = (q.state.outbox || []).filter((x) => x.m === 'SET').length
+    ok('zaleglosc stoi w kolejce', wKolejce() === 26 && sety === 24, wKolejce() + ': ' + kolejka(q))
+    for (let i = 0; i < 4; i++) {
+      jump(8000)
+      m.budziki()
+      h.zegary.filter((z) => z.zywy && z.ms >= 5000).forEach((z) => { z.zywy = false; z.fn() })
+      await mija()
+    }
+    ok('bez Zepp nic nie ginie', wKolejce() === 26, kolejka(q))
+    m.tryb = 'ok'
+    for (let i = 0; i < 4 && wKolejce(); i++) {
+      jump(15000)
+      m.budziki()
+      h.zegary.filter((z) => z.zywy && z.ms >= 5000).forEach((z) => { z.zywy = false; z.fn() })
+      await mija(12)
+    }
+    ok('po powrocie Zepp kolejka pusta, bez restartu aplikacji', !wKolejce(), kolejka(q))
+    ok('telefon ma kazda serie raz', zapisane() === 24, String(zapisane()))
+    phone.most = null
+    zgas(q, h)
   }
 
   section('Slad po awarii')
