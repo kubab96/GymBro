@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-006 |
 | Data | 2026-12-16 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -105,3 +105,5 @@ Napisy bez zmian. Nowe serie z zegarka będą na telefonie od „Seria 1", nie o
 | 2026-12-16 | /implement | start |
 | 2026-12-16 | /implement | `nextSetIndex` w `LiveSession`, biorą z niej `WatchApi.addSet` i `WorkoutScreen`; nowy `LiveSessionTest` (4 testy). Pokaz zmian wysłany |
 | 2026-12-16 | /runcheck | zielony. ✅ testy JVM 668, ✅ APK (`assembleDebug`). Schemat bazy i zegarek nie dotyczą. Telefon niepodłączony - instalacja zbiorczo po SPEC-008 |
+| 2026-12-16 | /commit | reviewer: APPROVED; commit `6ec91f8` |
+| 2026-12-16 | /merge | `origin/master` bez obcych commitów, push na `origin/master`; status `done` |
