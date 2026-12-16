@@ -206,3 +206,4 @@ Zmiany na telefonie robię na próbnym planie, kolejność FBW zostaje bez zapis
 | 2026-12-16 | /commit | reviewer: REJECTED z powodu dowodów, w kodzie nic blokującego. K1-K4, K6, K15, K17-K19 odhaczone z testów i kopii bazy. K5, K7-K14 i K16 sprawdził na telefonie tylko agent, bez potwierdzenia użytkownika; ptaszka i kreski z K7 nikt nie widział na ekranie |
 | 2026-12-16 | /commit | uwagi na później: trening zaczęty na zegarku bez łączności przed zmianą kolejności nie przesunie jej po dosłaniu (naprawia „Ustaw jako następny"); nieaktualny komentarz w `PlanVolumeCard.kt:170` |
 | 2026-12-16 | /commit | użytkownik zgodził się na commit mimo REJECTED, z K5, K7-K14 i K16 nieodhaczonymi |
+| 2026-12-16 | /commit | GymBro: `4eea137`, gymbro-watch: `10739c1`, proces: `8d1d6e2` |

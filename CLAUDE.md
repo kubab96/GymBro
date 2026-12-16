@@ -25,6 +25,8 @@ Leżą razem, bo protokół między nimi jest jeden: zmiana w `GymBro/app/src/ma
 
 Mapa procesu i plików: `.ai/README.md`. Zasady, nazwy (`SPEC-NNN-RRRR-MM-DD-tytul.md`), statusy i dziennik: `.ai/specs/AGENTS.md`. Szablon: `.ai/specs/SPEC-TEMPLATE.md`. Pułapki odkryte w pracy: `.ai/lessons.md`. Komendy leżą w `.claude/commands/`, recenzent przed commitem w `.claude/agents/reviewer.md`.
 
+**Każda zmiana kończy się w `/implement` obrazkiem „było / jest" (albo prostym gifem) w rozmowie**, a użytkownik akceptuje ją z obrazka. Zasady: sekcja „Pokaz zmian" w `.claude/commands/implement.md`.
+
 Gdy użytkownik prosi o zmianę wprost, zaproponuj `/spec` (albo `/plan`, gdy nie wiadomo jak), zamiast od razu pisać kod. Spec jest źródłem prawdy dla implementacji: kod niezgodny ze specem to błąd w jednym z nich - rozstrzygnij z użytkownikiem w którym, nie poprawiaj po cichu żadnego.
 
 Funkcje sprzed tego procesu specyfikacji nie mają - opisuje je ten plik. Spec zmiany takiej funkcji zaczyna się od opisu tego, co jest.

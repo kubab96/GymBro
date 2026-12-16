@@ -11,7 +11,7 @@ Każdy krok uruchamia człowiek. Żaden nie przechodzi sam do następnego.
 |---|---|---|---|
 | 1 (opcjonalny) | `/plan <zadanie>` | rekonesans, 2+ podejścia, rekomendacja | odpowiedź w czacie, bez plików |
 | 2 | `/spec <zadanie>` | spec z szablonu, wywiad przy niejasnościach | `.ai/specs/SPEC-NNN-....md`, prośba o akceptację |
-| 3 | `/implement SPEC-NNN` | kod krok po kroku według sekcji 4; migrację bazy zakłada sam na podłączonym telefonie, z kopią przed i po | kod, testy, aktualne sekcje 9 i 13; **kod QR, gdy zmienił się zegarek** |
+| 3 | `/implement SPEC-NNN` | kod krok po kroku według sekcji 4; migrację bazy zakłada sam na podłączonym telefonie, z kopią przed i po | kod, testy, aktualne sekcje 9 i 13; **obrazek „było / jest" do akceptacji**; **kod QR, gdy zmienił się zegarek** |
 | 4 | `/runcheck` | bramki jakościowe na zmienionych projektach | tabela wyników i werdykt, nic nie naprawia |
 | 5 (opcjonalny) | `/improve` | celowane poprawki czerwonych bramek, pętla z `/runcheck` | zielone bramki |
 | 6 | `/commit SPEC-NNN` | przegląd diffu, subagent `reviewer`, commit za zgodą | commit na `master` |

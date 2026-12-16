@@ -45,6 +45,17 @@ node tools/qr.js qr/podglad.txt qr/zegarek-qr.png
 
 Obrazek `gymbro-watch/qr/zegarek-qr.png` wyślij do rozmowy (`SendUserFile`), nie pytając. Nie da się (testy padają, `zeus` nie działa) → napisz to wprost na końcu odpowiedzi jako niezałatwione. Kod jest ważny tydzień.
 
+## Pokaz zmian (każda zmiana, na koniec)
+
+Użytkownik akceptuje zmianę z obrazka, nie z opisu. Po ostatnim kroku, nie pytając, wyślij do rozmowy (`SendUserFile`, `display: render`) obrazek „było / jest" albo prosty gif, gdy chodzi o ruch lub przejście:
+
+- **Zmiana na ekranie telefonu:** prawdziwe zrzuty (`adb exec-out screencap -p`). Najpierw sprawdź, co jest na wierzchu - nie przejmuj telefonu, gdy użytkownik używa innej aplikacji, i nie rób zrzutów cudzych ekranów. Niczego nie zapisuj w danych tylko po to, żeby zrobić zrzut.
+- **Stanu nie da się wywołać bez prawdziwych danych albo telefon jest zajęty:** rysunek z HTML-a z tekstami i kolorami z kodu, podpisany na obrazku, że to rysunek, a nie zrzut.
+- **Zegarek:** zrzuty z `gymbro-watch/tools/zrzuty.js` obok kodu QR.
+- **Reguła bez ekranu:** 2-4 przykłady z liczbami, było i jest.
+
+Pliki do `build/pokaz/SPEC-NNN.*` (poza repozytorium). Obejrzyj obrazek, zanim go wyślesz. Pod nim jedno pytanie: czy użytkownik akceptuje zmianę. Uwagi → poprawka i nowy obrazek. Akceptację wpisz do dziennika speca; bez niej `/commit` nie rusza.
+
 ## Twarde zasady
 
 - Zakres = spec. Inny problem po drodze → zgłoś albo nowy spec, nie naprawiaj przy okazji.
@@ -56,4 +67,4 @@ Obrazek `gymbro-watch/qr/zegarek-qr.png` wyślij do rozmowy (`SendUserFile`), ni
 - Bez commitów i pushy.
 - Nie uruchamiaj `/runcheck` w tej samej turze.
 
-Kończ zdaniem: „Gotowe do `/runcheck`."
+Kończ pokazem zmian i prośbą o akceptację. Po niej: „Gotowe do `/runcheck`."

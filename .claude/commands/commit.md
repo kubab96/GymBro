@@ -10,7 +10,7 @@ Spec: $ARGUMENTS
 
 ## Kroki
 
-1. **Warunek:** ostatni `/runcheck` w dzienniku speca zielony (brak `❌`) i od tego czasu brak zmian w kodzie (`git diff --stat`, porównaj z plikami w dzienniku). Inaczej stop: „ponów `/runcheck`".
+1. **Warunek:** ostatni `/runcheck` w dzienniku speca zielony (brak `❌`) i od tego czasu brak zmian w kodzie (`git diff --stat`, porównaj z plikami w dzienniku). Inaczej stop: „ponów `/runcheck`". Do tego w dzienniku akceptacja pokazu zmian z `/implement`; brak → pokaż i zapytaj.
 2. **Przejrzyj cały diff** (`git diff HEAD`, nieśledzone przez `git ls-files --others --exclude-standard`) pod kątem:
    - logów debug (`Log.d` poza `BuildConfig.DEBUG`, `console.log` w `gymbro-watch/`)
    - zakomentowanego kodu
