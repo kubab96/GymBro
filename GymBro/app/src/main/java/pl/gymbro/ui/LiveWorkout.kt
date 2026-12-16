@@ -1096,7 +1096,7 @@ private fun suggestionLine(state: ExerciseState): String {
     val last = state.lastTime.maxOfOrNull { it.weightKg }
     val from = last?.let { " · ostatnio ${Loading.fmt(it)}" } ?: ""
     return when (state.suggestion.reason) {
-        ProgressionEngine.Reason.FIRST_TIME -> "pierwszy raz - ciężar z planu"
+        ProgressionEngine.Reason.FIRST_TIME -> "pierwszy raz w tej jednostce - ciężar z planu"
         ProgressionEngine.Reason.HOLD -> "ten sam ciężar, więcej powtórzeń$from"
         ProgressionEngine.Reason.INCREASE -> "↑ więcej - komplet powtórzeń$from"
         ProgressionEngine.Reason.INCREASE_EASY -> "↑ więcej - było za lekko$from"

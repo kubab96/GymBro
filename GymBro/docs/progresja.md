@@ -176,6 +176,16 @@ zmienia nic: 80 → 82,5 kg to dołożenie 1,25 na stronę, koszt 1.
 
 ## 4. Algorytm
 
+### Historia liczy się osobno w każdej jednostce (16.12.2026)
+
+To samo ćwiczenie w dwóch jednostkach ma w planie inny ciężar, cel i liczbę
+serii, więc „poprzedni trening" w każdej regule niżej znaczy: poprzedni
+trening **tej samej jednostki**. Na wspólnej historii unoszenie bokiem
+3 × 8-12 na 12,3 kg w B i 4 × 12-15 na 10 kg w C psuło się nawzajem: cel w B
+wracał do 8 powtórzeń, a warunek „drugi raz na tym samym ciężarze" nie mógł
+się spełnić. Ćwiczenie nowe w jednostce zaczyna od ciężaru z jej planu.
+*Decyzja użytkownika, nie wynik badania.* Rekordy i wykresy są wspólne.
+
 ### Zmiana z 16.12.2026: liczy się całość, nie pojedyncza seria
 
 Powód: trening B z 14.12, wyciskanie hantli skos 11/9/8/7 na 30 kg przy

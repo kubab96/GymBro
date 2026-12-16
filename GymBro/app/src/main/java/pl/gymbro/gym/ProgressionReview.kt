@@ -50,7 +50,7 @@ object ProgressionReview {
         )
 
         val thisSession = sessionRepo.setsBySessionGrouped(session.id)
-        val earlier = sessionRepo.recentSessionsForMany(ids, HISTORY_DEPTH, session.id)
+        val earlier = sessionRepo.recentSessionsForMany(ids, planId, HISTORY_DEPTH, session.id)
 
         // Zapas powtórzeń oceniamy raz, na całym treningu: jeśli ktoś wpisuje
         // wszędzie to samo, to nie jest pomiar i nie wolno na nim decydować.

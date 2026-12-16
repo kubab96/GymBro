@@ -405,6 +405,21 @@ class ProgressionEngineTest {
         assertEquals(62.5, s.weightKg, 0.001)
     }
 
+    // ---- To samo ćwiczenie w dwóch jednostkach ----
+
+    @Test
+    fun `cel w jednostce liczy sie z jej wlasnego treningu`() {
+        // Unoszenie bokiem: B 8-12 na 62,5, w C lzej i do pietnastu.
+        val b = sets(62.5, 10, 10, 9, 9)
+        val c = sets(50.0, 15, 15, 15, 15)
+        val osobno = suggest(listOf(b), target = 62.5)
+        assertEquals(62.5, osobno.weightKg, 0.001)
+        assertEquals(10, osobno.reps)
+        // Wspolna historia konczyla sie tu osmioma - dlatego zapytanie bierze
+        // treningi jednej jednostki, a nie wszystkie z tym cwiczeniem.
+        assertEquals(8, suggest(listOf(c, b), target = 62.5).reps)
+    }
+
     // ---- Brak wyższego progu ----
 
     @Test

@@ -774,6 +774,19 @@ class ProgressionAdvisorTest {
     }
     // ---- Z prawdziwego treningu A z 29.10.2026 ---------------------------
 
+    @Test
+    fun `dwa komplety w tej samej jednostce potwierdzaja podwyzke`() {
+        // Prog 4% - za gruby, zeby podniesc po jednym treningu.
+        val drabinka = listOf(50.0, 52.0, 54.0)
+        val plan = item(target = 50.0)
+        val b = outing(50.0, 12, rir = 1)
+        val c = outing(40.0, 15, rir = 1)
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, advise(listOf(b, b), plan, drabinka)?.kind)
+        // Trening innej jednostki miedzy nimi kasowal potwierdzenie za kazdym
+        // razem - historia przychodzi wiec juz bez niego.
+        assertEquals(ProgressionAdvisor.Kind.HOLD, advise(listOf(b, c, b), plan, drabinka)?.kind)
+    }
+
     /**
      * Dwadziescia powtorzen przy zakresie 8-12 to nie przypadek graniczny.
      *

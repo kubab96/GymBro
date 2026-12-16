@@ -171,18 +171,26 @@ object ProgressStats {
     /**
      * Serie z ostatniego treningu przed [sessionId], w którym było to ćwiczenie.
      *
-     * Po ćwiczeniu, nie po jednostce: przysiad w A i ten sam przysiad w C to
-     * jeden bój, a porównanie tylko z poprzednim A pokazywałoby zmianę sprzed
-     * dwóch tygodni zamiast tej sprzed trzech dni. „Przed" po godzinie startu,
-     * nie po numerze sesji - trening dopisany po fakcie z zegarka ma wyższy
-     * numer, choć odbył się wcześniej.
+     * W obrębie jednostki, tak samo jak progresja: unoszenie 3 × 12 na 12 kg
+     * w B i 4 × 15 na 10 kg w C to dwa różne zadania, a porównanie jednego
+     * z drugim pokazywało spadek albo skok, którego nie było. „Przed" po
+     * godzinie startu, nie po numerze sesji - trening dopisany po fakcie
+     * z zegarka ma wyższy numer, choć odbył się wcześniej.
      *
      * @param sets serie robocze ćwiczenia z całej historii
+     * @param sameUnit treningi tej samej jednostki; null, gdy oglądany trening
+     *   jednostki już nie ma - wtedy liczy się cała historia ćwiczenia
      * @param startedAt kiedy zaczął się oglądany trening
      * @return serie od najwcześniejszej; pusta lista, gdy to pierwszy raz
      */
-    fun previousTime(sets: List<SetEntry>, sessionId: Long, startedAt: Long): List<SetEntry> =
+    fun previousTime(
+        sets: List<SetEntry>,
+        sessionId: Long,
+        startedAt: Long,
+        sameUnit: Set<Long>?
+    ): List<SetEntry> =
         sets.filter { it.sessionId != sessionId && it.doneAt < startedAt }
+            .filter { sameUnit == null || it.sessionId in sameUnit }
             .groupBy { it.sessionId }
             .values
             .maxByOrNull { group -> group.maxOf { it.doneAt } }

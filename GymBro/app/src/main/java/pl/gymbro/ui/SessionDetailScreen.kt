@@ -115,7 +115,9 @@ private class Loaded(
     val exercises: Map<Long, Exercise>,
     /** Serie robocze każdego ćwiczenia z tego treningu, z całej historii. */
     val history: Map<Long, List<SetEntry>>,
-    val records: Map<Long, ProgressStats.Point>
+    val records: Map<Long, ProgressStats.Point>,
+    /** Treningi tej samej jednostki - patrz [ProgressStats.previousTime]. */
+    val sameUnit: Set<Long>?
 )
 
 /**
@@ -173,6 +175,7 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
     var deleting by remember { mutableStateOf(false) }
     var exercises by remember { mutableStateOf<Map<Long, Exercise>>(emptyMap()) }
     var history by remember { mutableStateOf<Map<Long, List<SetEntry>>>(emptyMap()) }
+    var sameUnit by remember { mutableStateOf<Set<Long>?>(null) }
     var records by remember { mutableStateOf<Map<Long, ProgressStats.Point>>(emptyMap()) }
     var inventory by remember { mutableStateOf<Inventory?>(null) }
     // Numer, nie blok: po każdej poprawce bloki wczytują się od nowa
@@ -191,11 +194,16 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
             // Historia każdego ćwiczenia: z niej rekord (po poprawce serii może
             // się pojawić albo zniknąć) i poprzedni raz do porównania.
             val hist = sets.map { it.exerciseId }.distinct().associateWith { sessionRepo.workingSetsOf(it) }
-            Loaded(sets, exerciseRepo.all().associateBy { it.id }, hist, ProgressStats.recordsIn(summary.sessionId, hist))
+            Loaded(
+                sets, exerciseRepo.all().associateBy { it.id }, hist,
+                ProgressStats.recordsIn(summary.sessionId, hist),
+                sessionRepo.sessionIdsOfSameUnit(summary.sessionId)
+            )
         }
         exercises = loaded.exercises
         history = loaded.history
         records = loaded.records
+        sameUnit = loaded.sameUnit
         blocks = StrengthAnalysis.blocks(loaded.sets, loaded.exercises.mapValues { it.value.name }, samples)
         setTimes = loaded.sets.map { it.doneAt }
     }
@@ -244,7 +252,7 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
         ScreenBackHandler { openExercise = null }
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             ExerciseReview(
-                model = reviewModel(openBlock, exercises[openBlock.exerciseId], summary, history, records),
+                model = reviewModel(openBlock, exercises[openBlock.exerciseId], summary, history, records, sameUnit),
                 inventory = inv,
                 onBack = { openExercise = null },
                 onAddSet = { w, r ->
@@ -432,7 +440,7 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
 /**
  * Ekran ćwiczenia z zapisanego treningu.
  *
- * Poprzedni raz po ćwiczeniu, nie po jednostce ([ProgressStats.previousTime]).
+ * Poprzedni raz w obrębie jednostki ([ProgressStats.previousTime]), rekord z całej historii.
  * Ciężar liczy się, gdy sprzęt go ma albo gdy któraś seria go zapisała -
  * zero przy masie ciała to „bez obciążenia", nie pomyłka do poprawienia.
  */
@@ -441,11 +449,12 @@ private fun reviewModel(
     exercise: Exercise?,
     summary: SessionSummary,
     history: Map<Long, List<SetEntry>>,
-    records: Map<Long, ProgressStats.Point>
+    records: Map<Long, ProgressStats.Point>,
+    sameUnit: Set<Long>?
 ): ReviewModel {
     val equipment = exercise?.equipment ?: Equipment.MACHINE
     val before = ProgressStats.previousTime(
-        history[block.exerciseId].orEmpty(), summary.sessionId, summary.startedAt
+        history[block.exerciseId].orEmpty(), summary.sessionId, summary.startedAt, sameUnit
     )
     val last = block.sets.last()
     return ReviewModel(

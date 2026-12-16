@@ -1105,6 +1105,18 @@ class SessionRepository(context: Context) {
             arrayOf(sessionId.toString())
         ).mapAll(::setFrom).groupBy { it.exerciseId }
 
+    /**
+     * Numery treningów tej samej jednostki co [sessionId], z nim włącznie.
+     * Null, gdy trening nie ma już jednostki - usunięto ją z planu.
+     */
+    fun sessionIdsOfSameUnit(sessionId: Long): Set<Long>? {
+        val planId = sessionById(sessionId)?.planId ?: return null
+        return db.readableDatabase.rawQuery(
+            "SELECT id FROM session WHERE plan_id = ?",
+            arrayOf(planId.toString())
+        ).mapAll { it.long("id") }.toSet()
+    }
+
     /** Najcięższa seria robocza każdego z podanych ćwiczeń. */
     fun bestWeights(exerciseIds: List<Long>): Map<Long, Double> {
         if (exerciseIds.isEmpty()) return emptyMap()
@@ -1125,18 +1137,24 @@ class SessionRepository(context: Context) {
     /**
      * Historia sesji dla wielu ćwiczeń naraz - wejście silnika progresji.
      *
+     * Tylko treningi jednostki [planId]. To samo ćwiczenie w dwóch jednostkach
+     * ma inny ciężar i inny cel, a na wspólnej historii lżejsze serie z C
+     * cofały cel w B, i dwa treningi z rzędu na tym samym ciężarze - warunek
+     * podwyżki - nie zdarzały się nigdy.
+     *
      * Jedno zapytanie po wszystkie serie robocze tych ćwiczeń, potem grupowanie
      * w pamięci. Wersja pytająca osobno robiła do siedmiu zapytań na ćwiczenie.
      */
     fun recentSessionsForMany(
         exerciseIds: List<Long>,
+        planId: Long,
         limitPerExercise: Int = 6,
         excludeSessionId: Long? = null
     ): Map<Long, List<List<SetEntry>>> {
         if (exerciseIds.isEmpty()) return emptyMap()
         val placeholders = exerciseIds.joinToString(",") { "?" }
         val exclude = (excludeSessionId ?: -1L).toString()
-        val args = exerciseIds.map { it.toString() } + exclude
+        val args = exerciseIds.map { it.toString() } + exclude + planId.toString()
 
         // Najpierw same numery sesji, potem serie tylko z tych, ktore wejda.
         // Jednym zapytaniem przychodzila cala historia tych cwiczen - kazda
@@ -1149,6 +1167,7 @@ class SessionRepository(context: Context) {
             WHERE exercise_id IN ($placeholders)
               AND is_warmup = 0
               AND session_id <> ?
+              AND session_id IN (SELECT id FROM session WHERE plan_id = ?)
             GROUP BY exercise_id, session_id
             """.trimIndent(),
             args.toTypedArray()

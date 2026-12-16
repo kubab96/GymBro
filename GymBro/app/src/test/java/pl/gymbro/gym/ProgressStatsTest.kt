@@ -205,21 +205,37 @@ class ProgressStatsTest {
     }
 
     @Test
-    fun `poprzedni raz to ostatni wczesniejszy trening z tym cwiczeniem, z dowolnej jednostki`() {
+    fun `trening bez jednostki porownuje sie z cala historia`() {
         val start = MONDAY + 7 * DAY
         val sets = listOf(
             seria(10, 90.0, 8, MONDAY),
             seria(10, 90.0, 7, MONDAY + 60_000),
-            // Trening C trzy dni wczesniej - to on jest poprzednim razem, nie A.
+            // Inna jednostka trzy dni wczesniej - bez wlasnej jednostki liczy sie kazda.
             seria(12, 95.0, 6, start - 3 * DAY + 60_000),
             seria(12, 95.0, 5, start - 3 * DAY),
             // Ogladany trening i pozniejszy nie wchodza.
             seria(20, 100.0, 5, start + 60_000),
             seria(30, 100.0, 6, start + 2 * DAY)
         )
-        val poprzednio = ProgressStats.previousTime(sets, 20, start)
+        val poprzednio = ProgressStats.previousTime(sets, 20, start, sameUnit = null)
         assertEquals(listOf(5, 6), poprzednio.map { it.reps })
         assertTrue(poprzednio.all { it.sessionId == 12L })
+    }
+
+    @Test
+    fun `poprzedni raz liczy sie w tej samej jednostce`() {
+        val start = MONDAY + 7 * DAY
+        val sets = listOf(
+            // B tydzien wczesniej, ten sam ciezar i cel.
+            seria(10, 12.3, 10, MONDAY),
+            // C trzy dni wczesniej: lzej i wiecej powtorzen - nie ma z czym porownywac.
+            seria(12, 10.0, 15, start - 3 * DAY),
+            seria(20, 12.3, 11, start + 60_000)
+        )
+        val poprzednio = ProgressStats.previousTime(sets, 20, start, sameUnit = setOf(10L, 20L))
+        assertEquals(10L, poprzednio.single().sessionId)
+        // Cwiczenie pierwszy raz w tej jednostce nie ma poprzedniego razu.
+        assertTrue(ProgressStats.previousTime(sets, 20, start, sameUnit = setOf(20L)).isEmpty())
     }
 
     @Test
@@ -230,11 +246,11 @@ class ProgressStatsTest {
             seria(40, 80.0, 8, start - 4 * DAY),
             seria(35, 85.0, 8, start - DAY)
         )
-        assertEquals(35L, ProgressStats.previousTime(sets, 50, start).single().sessionId)
+        assertEquals(35L, ProgressStats.previousTime(sets, 50, start, sameUnit = null).single().sessionId)
     }
 
     @Test
     fun `pierwszy raz nie ma poprzedniego`() {
-        assertTrue(ProgressStats.previousTime(listOf(seria(5, 60.0, 8, MONDAY)), 5, MONDAY).isEmpty())
+        assertTrue(ProgressStats.previousTime(listOf(seria(5, 60.0, 8, MONDAY)), 5, MONDAY, sameUnit = null).isEmpty())
     }
 }

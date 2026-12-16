@@ -75,7 +75,7 @@ object LiveSession {
         val ids = planItems.map { it.exerciseId }
 
         val doneByExercise = sessionRepo.setsBySessionGrouped(session.id)
-        val historyByExercise = sessionRepo.recentSessionsForMany(ids, 6, session.id)
+        val historyByExercise = sessionRepo.recentSessionsForMany(ids, planId, 6, session.id)
         val bestByExercise = sessionRepo.bestWeights(ids)
 
         return planItems.map { item ->
