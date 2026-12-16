@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-005 |
 | Data | 2026-12-16 |
-| Status | in-progress |
+| Status | done |
 | Obszar | gymbro-watch |
 | Gałąź | master |
 
@@ -145,3 +145,5 @@ Ręcznie (K2): to samo, ale zamiast wyłączać Bluetooth zatrzymać Zepp w usta
 | 2026-12-16 | /runcheck | `check.js` 819, `fuzz.js` 200 przebiegów bez błędu, testy JVM zielone (bez zmian w kodzie telefonu), `zeus build` z /implement aktualny |
 | 2026-12-16 | /runcheck | K1 i K2 sprawdzone na zegarku przez użytkownika, obie próby przeszły |
 | 2026-12-16 | /commit | reviewer: APPROVED, bez uwag blokujących |
+| 2026-12-16 | /commit | gymbro-watch: `9e38885` |
+| 2026-12-16 | /merge | `origin/master` bez obcych commitów, rebase zbędny; push na `origin/master` za zgodą użytkownika; status `done` |
