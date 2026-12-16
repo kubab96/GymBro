@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-004 |
 | Data | 2026-12-16 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -174,3 +174,5 @@ Pytań otwartych brak. Potwierdzone przy akceptacji, poza trzema punktami dopisa
 | 2026-12-16 | /runcheck | zielony. ✅ testy JVM 664. Z `/implement`, bez zmian w kodzie od tego czasu: ✅ APK (16.12 14:37). Schemat bazy i zegarek nie dotyczą. Ręcznie zostaje K10: stara karta na telefonie. Pokaz zmian wysłany, czeka na akceptację |
 | 2026-12-16 | /implement | pokaz zmian zaakceptowany przez użytkownika. Na jego prośbę przeliczone propozycje za trening B z 14.12 (w sekcji 3 było to poza zakresem): kopia `gymbro-2026-12-16-przed-przeliczeniem.db`, zdjęty znacznik `advised` sesji 95, resztę policzyła aplikacja. Skos: cel 9 → 30 kg; pozostałe karty bez zmiany treści. Porównanie całej bazy: zmienione tylko kolumny `adv_*` w jednostce B |
 | 2026-12-16 | /commit | reviewer: APPROVED. K1-K11 odhaczone z testów jednostkowych (K10 też, na telefonie starej karty nikt nie obejrzał). Złamana jedna linia komentarza w `ProgressionAdvisor.kt`, testy i APK ponowione: zielone |
+| 2026-12-16 | /commit | commity za zgodą użytkownika: `380005f` (progresja), `9e169dd` (proces) |
+| 2026-12-16 | /merge | `origin/master` bez obcych commitów, rebase zbędny; push na `origin/master` na polecenie użytkownika; status `done` |
