@@ -213,7 +213,8 @@ fun adviceText(item: PlanItem, advice: StoredAdvice): String = when (advice.kind
 
     "REPS_GOAL" ->
         "następnym razem: ${powtorzen(advice.repsTo ?: item.repsTo)} w serii" +
-            if (item.hasTargetWeight) " przy ${fmtKg(item.targetKg)} kg" else ""
+            // Karty sprzed grudnia 2026 ciężaru celu nie mają - wtedy z planu.
+            if (item.hasTargetWeight) " przy ${fmtKg(advice.weightKg ?: item.targetKg)} kg" else ""
 
     else -> advice.repsTo?.let { "bez zmian, cel ${powtorzen(it)} w serii" } ?: "bez zmian"
 }

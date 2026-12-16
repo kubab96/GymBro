@@ -170,6 +170,22 @@ class ProgressionEngineTest {
     }
 
     @Test
+    fun `skok z talerzy moze wypasc na szesc powtorzen`() {
+        // 45 -> 50 kg: po 3 x 12 wychodzi na 50 kg siedem powtorzen. Ponizej
+        // dolu zakresu, ale powyzej progu, od ktorego wolno zaczac.
+        val rzadkie = Inventory(
+            barKg = 20.0,
+            plates = listOf(Plate(kg = 12.5, count = 2), Plate(kg = 15.0, count = 2))
+        )
+        val s = ProgressionEngine.suggest(
+            Equipment.BARBELL, 0.0, 8, 12,
+            listOf(sets(45.0, 12, 12, 12)), rzadkie
+        )
+        assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
+        assertEquals(50.0, s.weightKg, 0.001)
+    }
+
+    @Test
     fun `wysokie RIR podbija ciezar mimo niepelnego zakresu`() {
         val s = suggest(listOf(sets(60.0, 9, 9, 9, rir = 4)), target = 0.0)
         assertEquals(ProgressionEngine.Reason.INCREASE_EASY, s.reason)
@@ -193,21 +209,33 @@ class ProgressionEngineTest {
     @Test
     fun `jednorazowy spadek ponizej zakresu jeszcze nie cofa ciezaru`() {
         // Jedna slabsza sesja to szum - nie reagujemy.
-        val s = suggest(listOf(sets(60.0, 7, 6, 6)))
+        val s = suggest(listOf(sets(60.0, 6, 6, 5)))
         assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
         assertEquals(60.0, s.weightKg, 0.001)
+    }
+
+    @Test
+    fun `dwa treningi po siedem nie cofaja ciezaru`() {
+        // Karta proponuje skok, na ktorym wyjdzie szesc-siedem powtorzen.
+        // Przy granicy z dolu zakresu ekran kazal z tego ciezaru schodzic.
+        listOf(sets(60.0, 7, 7, 7), sets(60.0, 9, 7, 5)).forEach { seria ->
+            val s = suggest(listOf(seria, seria))
+            assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
+            assertEquals(60.0, s.weightKg, 0.001)
+        }
     }
 
     @Test
     fun `drugi spadek ponizej zakresu cofa ciezar`() {
         val s = suggest(
             listOf(
-                sets(60.0, 7, 6, 6),
+                sets(60.0, 6, 6, 5),
                 sets(60.0, 8, 7, 7)
             )
         )
         assertEquals(ProgressionEngine.Reason.DELOAD, s.reason)
         assertTrue("cofniecie musi zmniejszyc ciezar", s.weightKg < 60.0)
+        assertTrue(s.note, s.note.contains("poniżej 6 powtórzeń"))
     }
 
     @Test
@@ -354,7 +382,7 @@ class ProgressionEngineTest {
 
     @Test
     fun `blokada dokladania nie blokuje cofniecia po spadku ponizej zakresu`() {
-        val spadek = listOf(sets(60.0, 7, 6, 6), sets(60.0, 8, 7, 7))
+        val spadek = listOf(sets(60.0, 6, 6, 5), sets(60.0, 8, 7, 7))
         listOf(ProgressMode.NO_WEIGHT, ProgressMode.NO_REPS).forEach { tryb ->
             val s = suggest(spadek, progress = tryb)
             assertEquals("tryb $tryb", ProgressionEngine.Reason.DELOAD, s.reason)

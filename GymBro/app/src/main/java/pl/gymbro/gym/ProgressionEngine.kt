@@ -56,7 +56,7 @@ object ProgressionEngine {
          */
         AWAITING,
 
-        /** Spadek poniżej dolnej granicy zakresu - cofamy się, żeby ruszyć dalej. */
+        /** Średnio poniżej progu startu ([ProgressionAdvisor.startReps]) - cofamy się, żeby ruszyć dalej. */
         DELOAD,
 
         /** Długo bez postępu - cofnięcie i ponowne podejście. */
@@ -81,7 +81,7 @@ object ProgressionEngine {
     /**
      * @param history sesje z tym ćwiczeniem, od najnowszej. Każda to lista serii.
      * @param progress co w tym ćwiczeniu wolno podnosić. Blokada dotyczy dokładania:
-     *   zejście po spadku poniżej zakresu zostaje w każdym trybie poza wyłączonym.
+     *   zejście przy za dużym ciężarze zostaje w każdym trybie poza wyłączonym.
      */
     fun suggest(
         equipment: Equipment,
@@ -135,8 +135,12 @@ object ProgressionEngine {
 
         // Ta sama reguła co karta po treningu: suma powtórzeń, nie najsłabsza
         // seria. Inaczej zegarek trzymał ciężar, a karta proponowała wyższy.
-        val allAtTop = ProgressionAdvisor.rangeDone(workingSets, repsFrom, repsTo)
-        val belowBottom = minReps < repsFrom
+        val allAtTop = ProgressionAdvisor.rangeDone(workingSets, repsTo)
+        // Ten sam próg, od którego ciężar wchodzi do planu, i też z sumy. Przy
+        // dole zakresu dwa treningi po siedem kończyły się zejściem z ciężaru,
+        // na który karta sama kazała przejść.
+        val start = ProgressionAdvisor.startReps(repsFrom)
+        val tooHeavy = !ProgressionAdvisor.averages(workingSets, start)
         // RIR 3 i więcej w każdej serii roboczej znaczy, że ciężar jest za lekki,
         // nawet jeśli nie wyrobiłeś jeszcze górnej granicy powtórzeń.
         val tooEasy = rirs.size == workingSets.size && rirs.isNotEmpty() && rirs.min() >= 3
@@ -206,10 +210,11 @@ object ProgressionEngine {
                 "Zapas 3+ powtórzeń w każdej serii - ciężar jest za lekki."
             )
 
-            belowBottom && streak >= 2 -> deload(
+            tooHeavy && streak >= 2 -> deload(
                 equipment, workingWeight, repsFrom, inventory, mode,
                 Reason.DELOAD,
-                "Drugi raz poniżej $repsFrom powtórzeń - lżejszy ciężar pozwoli ruszyć dalej."
+                "Drugi raz na tym ciężarze, a średnio wychodzi poniżej $start powtórzeń - " +
+                    "lżejszy ciężar pozwoli ruszyć dalej."
             )
 
             // Zastój to brak ruchu ciężaru - przy ciężarze, który ma stać,
@@ -290,10 +295,10 @@ object ProgressionEngine {
                 )
             }
             // Przepaść: następny układ istnieje, ale z równoważności wychodzi na
-            // nim mniej niż dół zakresu. Ta sama reguła co karta po treningu -
+            // nim mniej, niż trzeba na początek. Ta sama reguła co karta po treningu -
             // zostajesz i dokładasz powtórzeń, aż skok będzie w zasięgu.
             val naWyzszym = ProgressionAdvisor.repsAt(lastSets, current, next.totalKg, rirOf(lastSets))
-            if (repsFrom > 0 && naWyzszym < repsFrom) {
+            if (naWyzszym < ProgressionAdvisor.startReps(repsFrom)) {
                 return Suggestion(
                     weightKg = current,
                     reps = ProgressionAdvisor.repsGoal(lastSets, repsFrom, Int.MAX_VALUE),
@@ -319,7 +324,7 @@ object ProgressionEngine {
 
         // Lekki wyciąg ma tę samą przepaść co hantle: 20 → 22,5 kg to 12,5%.
         val naWyzszym = ProgressionAdvisor.repsAt(lastSets, current, weight, rirOf(lastSets))
-        if (repsFrom > 0 && naWyzszym < repsFrom) {
+        if (naWyzszym < ProgressionAdvisor.startReps(repsFrom)) {
             return Suggestion(
                 weightKg = current,
                 reps = ProgressionAdvisor.repsGoal(lastSets, repsFrom, Int.MAX_VALUE),

@@ -57,7 +57,6 @@ object ProgressionAdvisor {
         val topWeight: Double = working.maxOfOrNull { it.weightKg } ?: 0.0
         val topSets: List<SetEntry> =
             working.filter { abs(it.weightKg - topWeight) < 0.01 }
-        val minReps: Int = topSets.minOfOrNull { it.reps } ?: 0
         val minRir: Int? = if (topSets.isNotEmpty() && topSets.all { it.rir != null }) {
             topSets.minOf { it.rir!! }
         } else null
@@ -115,7 +114,7 @@ object ProgressionAdvisor {
         // Najsłabsza seria trzymała ciężar w miejscu przy 18/13/11 na zakresie
         // 10-12: dwie serie ponad górę zakresu nic nie znaczyły, bo trzecia
         // wyszła jedenaście.
-        val atTop = rangeDone(now.topSets, item.repsFrom, item.repsTo, item.sets)
+        val atTop = rangeDone(now.topSets, item.repsTo, item.sets)
         val plenty = rir != null && rir >= RIR_TOO_LIGHT
 
         // Przepaść między progami (para hantli, rzadki zestaw talerzy, stos
@@ -126,7 +125,7 @@ object ProgressionAdvisor {
         val coarse = step != null && step > COARSE_STEP_PERCENT
         if (coarse && goal != TrainingGoal.STRENGTH && mode.weight) {
             val zwyklyZakres = minOf(item.repsTo, LONG_RANGE_REPS)
-            if (rangeDone(now.topSets, item.repsFrom, zwyklyZakres, item.sets)) {
+            if (rangeDone(now.topSets, zwyklyZakres, item.sets)) {
                 coarseByTonnage(item, now, ladder, rir)?.let { return it }
             }
         }
@@ -387,16 +386,20 @@ object ProgressionAdvisor {
      * zostawal wtedy w tyle w nieskonczonosc: trenujesz 39,1 kg, a w planie
      * dalej stoi 36,8 i nic z tego nie wynika.
      *
-     * Warunek jest jeden i twardy: powtorzenia musza miescic sie w zakresie.
-     * Ciezszy trening zakonczony ponizej dolnej granicy to przeciazenie,
-     * nie gotowosc na wiecej - takiego ciezaru nie wpisujemy do planu.
+     * Wystarczy srednio [startReps] powtorzen na serie, liczone z sumy. Warunek
+     * „kazda seria od dolu zakresu" trzymal plan na 26,8 kg po 11/9/8/7 na 30:
+     * trzydziesci piec powtorzen przepadalo przez jedna siodemke.
+     *
+     * Za to na ciezszym musi byc komplet serii z planu. Jedna proba na 30 kg
+     * i trzy serie na 26,8 to jeszcze nie jest trenowanie na 30.
      */
     private fun catchUp(item: PlanItem, now: Outing): Advice? {
         // Podciągnięcie planu to też dołożenie ciężaru - a ten ma stać.
         if (!item.progress.weight) return null
         if (!item.hasTargetWeight) return null
         if (now.topWeight <= item.targetKg + 0.01) return null
-        if (item.repsFrom > 0 && now.minReps < item.repsFrom) return null
+        if (now.topSets.size < item.sets) return null
+        if (!averages(now.topSets.take(item.sets), startReps(item.repsFrom))) return null
         return Advice(
             item = item,
             kind = Kind.WEIGHT_UP,
@@ -409,15 +412,37 @@ object ProgressionAdvisor {
     // ---- Tonaż ------------------------------------------------------------
 
     /**
+     * Od ilu powtórzeń na serię wolno zacząć na większym ciężarze: dwa poniżej
+     * dołu zakresu, czyli sześć przy 8-12.
+     *
+     * Jedna liczba na trzy pytania: czy ciężar z treningu wpisać do planu, czy
+     * skok na następny próg jest w zasięgu i czy ciężar jest już za duży.
+     * Przy dwóch różnych granicach ekran treningu kazałby schodzić z ciężaru,
+     * który karta właśnie zaproponowała. Konwencja, decyzja użytkownika -
+     * patrz `docs/progresja.md`.
+     */
+    fun startReps(repsFrom: Int): Int =
+        if (repsFrom <= 0) 0 else (repsFrom - START_BELOW_RANGE).coerceAtLeast(1)
+
+    /**
+     * Czy serie mają średnio co najmniej [perSet] powtórzeń.
+     *
+     * Z sumy, nigdy z najsłabszej serii: 9/8/7/5 to dobry trening i jedna
+     * piątka na końcu nie może przekreślać całości.
+     */
+    fun averages(sets: List<SetEntry>, perSet: Int): Boolean =
+        sets.sumOf { it.reps } >= sets.size * perSet
+
+    /**
      * Czy zakres powtórzeń jest wyczerpany na tym ciężarze.
      *
-     * Suma powtórzeń co najmniej taka, jakby każda seria dobiła górę zakresu,
-     * i żadna seria poniżej dołu. Przy stałym ciężarze suma powtórzeń to
-     * tonaż podzielony przez ciężar, więc to jest warunek tonażowy: zrobiłeś
-     * tyle pracy, ile daje pełny zakres.
+     * Suma powtórzeń co najmniej taka, jakby każda seria dobiła górę zakresu.
+     * Przy stałym ciężarze suma powtórzeń to tonaż podzielony przez ciężar,
+     * więc to jest warunek tonażowy: zrobiłeś tyle pracy, ile daje pełny zakres.
      *
-     * Dolna granica zostaje, bo 20/12/4 ma sumę w porządku, a ostatnia seria
-     * mówi, że ciężar już teraz jest na granicy.
+     * Słaba seria niczego nie blokuje, także przy 20/16/7/5: liczy się całość.
+     * Dolna granica na pojedynczą serię była tu do grudnia 2026 i trzymała
+     * ciężar w miejscu po treningach, w których pracy było dosyć.
      *
      * Liczą się tylko serie z planu, pierwsze w kolejności - seria ponad plan
      * nie dobija zakresu. 13/12/10/8 przy planie 3 x 8-12 dawało sumę 43 na
@@ -428,12 +453,11 @@ object ProgressionAdvisor {
      * Wspólne z [ProgressionEngine] - inaczej zegarek proponowałby ten sam
      * ciężar, a karta po treningu wyższy.
      */
-    fun rangeDone(sets: List<SetEntry>, repsFrom: Int, repsTo: Int, plannedSets: Int = sets.size): Boolean {
+    fun rangeDone(sets: List<SetEntry>, repsTo: Int, plannedSets: Int = sets.size): Boolean {
         if (repsTo <= 0 || sets.isEmpty()) return false
         if (sets.size < plannedSets) return false
         val zPlanu = if (plannedSets > 0) sets.take(plannedSets) else sets
-        if (repsFrom > 0 && zPlanu.minOf { it.reps } < repsFrom) return false
-        return zPlanu.sumOf { it.reps } >= zPlanu.size * repsTo
+        return averages(zPlanu, repsTo)
     }
 
     /**
@@ -488,30 +512,46 @@ object ProgressionAdvisor {
         return Advice(
             item = item,
             kind = Kind.REPS_GOAL,
+            // Cel liczy się z serii na ciężarze z treningu, nie z planu. Bez
+            // tego karta po 30 kg mówiła „9 powtórzeń przy 26,8 kg".
+            weightKg = if (item.hasTargetWeight) roundKg(now.topWeight) else null,
             repsTo = goal,
-            reason = listOfNotNull(
-                porownanie,
-                "Ciężar pójdzie w górę, gdy zrobisz ${item.sets} x ${item.repsTo}."
-            ).joinToString(" "),
+            reason = listOfNotNull(porownanie, kiedyWyzej(item, now)).joinToString(" "),
             preselected = true
         )
     }
 
     /**
-     * Gruby próg, ale sprawdzony tonażem: czy na następnym progu zostaniesz
-     * w zakresie.
+     * Co trzeba zrobić, żeby ciężar ruszył. Gdy trenujesz ciężej niż w planie,
+     * bliższy jest inny cel: wpisanie tego ciężaru do planu, nie pełny zakres.
+     */
+    private fun kiedyWyzej(item: PlanItem, now: Outing): String {
+        val start = startReps(item.repsFrom)
+        val ponadPlan = item.progress.weight && item.hasTargetWeight &&
+            now.topWeight > item.targetKg + 0.01
+        if (!ponadPlan || start == 0) {
+            return "Ciężar pójdzie w górę, gdy zrobisz ${item.sets} x ${item.repsTo}."
+        }
+        val serie = if (item.sets == 1) "1 serii" else "${item.sets} seriach"
+        return "${fmt(now.topWeight)} kg wejdzie do planu, gdy w $serie zrobisz razem " +
+            "co najmniej ${powtorzen(item.sets * start)}."
+    }
+
+    /**
+     * Gruby próg, ale sprawdzony tonażem: czy na następnym progu zrobisz
+     * co najmniej [startReps] powtórzeń.
      *
      * Powtórzenia na wyższym ciężarze szacujemy z równoważności (Epley), od
      * średniej z tego treningu. Przy parze hantli skok to dziewięć-jedenaście
-     * procent i dotąd zawsze przegrywał z wydłużaniem zakresu. Przy 15/12/12
-     * na 16,8 kg wychodzi osiem powtórzeń na 18,6, czyli w zakresie 8-12 -
-     * a przy równym 3 x 12 siedem, więc tam rosną powtórzenia.
+     * procent i dotąd zawsze przegrywał z wydłużaniem zakresu. Przy 3 x 12
+     * na 16,8 kg wychodzi siedem powtórzeń na 18,6, czyli dosyć, żeby tam
+     * zacząć - a na 20,4 cztery, więc przy takim progu rosną powtórzenia.
      */
     private fun coarseByTonnage(item: PlanItem, now: Outing, ladder: List<Double>, rir: Int?): Advice? {
         if (!item.progress.weight) return null
         val next = ladder.firstOrNull { it > now.topWeight + 0.001 } ?: return null
         val reps = repsAt(now.topSets, now.topWeight, next, rir)
-        if (item.repsFrom > 0 && reps < item.repsFrom) return null
+        if (reps < startReps(item.repsFrom)) return null
         // Zakres wydłużony na czas przepaści wraca do dwunastu razem ze skokiem:
         // był mostem, nie celem. Bez tego po skoku na 18 kg plan dalej kazałby
         // dobijać czternastu, a ciężar stałby kolejne tygodnie. Zakres z dołem
@@ -539,7 +579,7 @@ object ProgressionAdvisor {
         val now = history.firstOrNull() ?: return false
         val previous = history.getOrNull(1) ?: return false
         val sameWeight = abs(previous.topWeight - now.topWeight) < 0.01
-        return sameWeight && rangeDone(previous.topSets, item.repsFrom, item.repsTo, item.sets)
+        return sameWeight && rangeDone(previous.topSets, item.repsTo, item.sets)
     }
 
     private fun weightReason(now: Outing, rir: Int?, atTop: Boolean, bigJump: Boolean = false): String {
@@ -762,8 +802,9 @@ object ProgressionAdvisor {
         if (!stalled(history, rirUseless)) return null
 
         // Cztery tygodnie poniżej dołu zakresu to nie brak bodźca, tylko za
-        // duży ciężar - seria więcej nic tu nie da, w żadnej fazie.
-        if (item.repsFrom > 0 && now.minReps < item.repsFrom) {
+        // duży ciężar - seria więcej nic tu nie da, w żadnej fazie. Z sumy,
+        // bo 11/9/8/7 to trening w zakresie, choć ostatnia seria ma siedem.
+        if (!averages(now.topSets.take(item.sets), item.repsFrom)) {
             return weightDown(
                 item, now,
                 "Od $STALL_WEEKS tygodni nie dochodzisz do ${powtorzen(item.repsFrom)} w serii. " +
@@ -923,6 +964,9 @@ object ProgressionAdvisor {
 
     /** Zapas, od którego ciężar uznajemy za zdecydowanie za lekki. */
     private const val RIR_TOO_LIGHT = 3
+
+    /** O ile powtórzeń poniżej dołu zakresu wolno zacząć - patrz [startReps]. */
+    private const val START_BELOW_RANGE = 2
 
     /** Powyżej tego procentu skok ciężaru jest za gruby - patrz docs. */
     private const val COARSE_STEP_PERCENT = 5.0

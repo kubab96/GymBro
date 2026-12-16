@@ -91,4 +91,26 @@ class StoredAdviceTest {
             adviceText(item(), StoredAdvice(kind = "SET_UP", sets = 5))
         )
     }
+
+    @Test
+    fun `cel powtorzen pokazuje ciezar, z ktorego go policzono`() {
+        assertEquals(
+            "następnym razem: 8 powtórzeń w serii przy 90 kg",
+            adviceText(item(), StoredAdvice(kind = "REPS_GOAL", repsTo = 8, weightKg = 90.0))
+        )
+        // Ciezar przy celu to tylko opis - plan zostaje na swoim.
+        assertEquals(
+            80.0,
+            ProgressionAdvisor.applyTo(withAdvice(StoredAdvice(kind = "REPS_GOAL", repsTo = 8, weightKg = 90.0))).targetKg,
+            0.001
+        )
+    }
+
+    @Test
+    fun `cel bez ciezaru bierze go z planu`() {
+        assertEquals(
+            "następnym razem: 8 powtórzeń w serii przy 80 kg",
+            adviceText(item(), StoredAdvice(kind = "REPS_GOAL", repsTo = 8))
+        )
+    }
 }

@@ -1101,7 +1101,7 @@ private fun suggestionLine(state: ExerciseState): String {
         ProgressionEngine.Reason.INCREASE -> "↑ więcej - komplet powtórzeń$from"
         ProgressionEngine.Reason.INCREASE_EASY -> "↑ więcej - było za lekko$from"
         ProgressionEngine.Reason.AWAITING -> "zmiana czeka na decyzję w planie - ten sam ciężar$from"
-        ProgressionEngine.Reason.DELOAD -> "↓ mniej - poniżej zakresu powtórzeń$from"
+        ProgressionEngine.Reason.DELOAD -> "↓ mniej - za mało powtórzeń$from"
         ProgressionEngine.Reason.STALLED -> "↓ mniej - zastój$from"
         ProgressionEngine.Reason.KEEP -> "progresja wyłączona - jak poprzednio$from"
     }

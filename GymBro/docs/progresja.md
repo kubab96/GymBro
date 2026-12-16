@@ -176,6 +176,37 @@ zmienia nic: 80 → 82,5 kg to dołożenie 1,25 na stronę, koszt 1.
 
 ## 4. Algorytm
 
+### Zmiana z 16.12.2026: liczy się całość, nie pojedyncza seria
+
+Powód: trening B z 14.12, wyciskanie hantli skos 11/9/8/7 na 30 kg przy
+planie 4 × 8-12 na 26,8 kg. To 35 powtórzeń, więcej niż 4 × 8, a propozycji
+30 kg nie było, bo ostatnia seria wyszła siedem.
+
+**Próg startu** to `repsFrom - 2`, nie mniej niż 1 - sześć przy zakresie
+8-12. Od tylu powtórzeń na serię wolno zacząć na większym ciężarze. Zawsze
+porównujemy z nim **sumę** (`serie × próg`), nigdy pojedynczą serię.
+
+| reguła | warunek |
+|---|---|
+| ciężar z treningu wchodzi do planu | komplet serii z planu na tym ciężarze, suma co najmniej `serie × próg startu` |
+| zakres wyczerpany | suma co najmniej `serie × repsTo`, bez minimum w serii |
+| skok przez przepaść | na wyższym ciężarze wyjdzie co najmniej próg startu |
+| zejście podpowiadane na ekranie treningu | co najmniej drugi trening na tym ciężarze, w ostatnim suma poniżej `serie × próg startu` |
+| 4 tygodnie bez poprawy → lżej | suma poniżej `serie × repsFrom` |
+
+Wejście ciężaru do planu i zejście z niego mają ten sam próg celowo: przy
+dwóch różnych ekran kazałby schodzić z ciężaru, który karta zaproponowała.
+
+Skutek uboczny, przyjęty świadomie: przechodzi też trening bardzo nierówny,
+na przykład 14/10/5/3. Przy niskich zakresach próg jest luźny (3-5 → 1).
+
+Karta z celem powtórzeń pokazuje ciężar z treningu, nie z planu. Gdy jest
+wyższy niż w planie, mówi, ile trzeba, żeby do planu wszedł: „30 kg wejdzie
+do planu, gdy w 4 seriach zrobisz razem co najmniej 24 powtórzenia".
+
+*Konwencja, decyzja użytkownika. Żadne z przeczytanych źródeł nie podaje
+takiego progu.*
+
 ### Zmiana z 21.11.2026: tonaż zamiast najsłabszej serii
 
 Powód: trening C, prostowanie na wyciągu 40 kg, 18/13/11 przy zakresie
@@ -185,9 +216,8 @@ powtórzenia miały rosnąć, ale żadna karta o tym nie mówiła.
 
 **Zakres wyczerpany** to teraz warunek tonażowy: suma powtórzeń na ciężarze
 roboczym co najmniej `serie × repsTo` (przy stałym ciężarze to ten sam
-tonaż, co pełny zakres w każdej serii) **i** żadna seria poniżej `repsFrom`.
-Dolna granica zostaje, bo 20/16/7/7 ma sumę w porządku, a dwie ostatnie serie
-mówią, że ciężar już jest na granicy. Wielkość skoku i równoważność Epleya
+tonaż, co pełny zakres w każdej serii). Do 16.12.2026 był też drugi warunek,
+żadna seria poniżej `repsFrom` - zniesiony, patrz wyżej. Wielkość skoku i równoważność Epleya
 liczą się od **średniej** powtórzeń, nie od najmniejszej.
 
 Liczą się **tylko serie z planu**, pierwsze w kolejności - seria ponad plan
@@ -218,10 +248,10 @@ sesji, też daje „bez zmian" z powodem zamiast ciszy.
 
 **Gruby próg sprawdzany tonażem.** Przy skoku ponad 5% najpierw liczymy
 z równoważności, ile powtórzeń wyjdzie na następnym progu. Jeśli co najmniej
-`repsFrom` - idzie ciężar, zaznaczony. Dopiero gdy skok jest nie do zrobienia,
-zostaje objętość. Przykład: para hantli 16,8 → 18,6 kg (11%). Po 15/12/12
-wychodzi 8 powtórzeń na 18,6 kg, więc ciężar idzie w górę. Po równym 3 × 12
-wychodzi 7, więc dokładamy serię.
+próg startu - idzie ciężar, zaznaczony. Dopiero gdy skok jest nie do zrobienia,
+zostaje objętość. Przykład: para hantli 16,8 → 18,6 kg (11%). Po 3 × 12
+wychodzi 7 powtórzeń na 18,6 kg, więc ciężar idzie w górę. Gdyby następny
+próg wynosił 20,4 kg, wyszłyby 4, więc najpierw rosną powtórzenia.
 
 **Zakres najwyżej do 12.** Wydłużanie zakresu (`REPS_UP`) kończy się na 12,
 dalej idzie seria. Ciężar ma pierwszeństwo przed powtórzeniami.
@@ -253,10 +283,10 @@ wtedy, gdy karty nikt nie przyjął. Zegarek pokazywał wtedy stary ciężar na
 dopóki nie da się jej przeskoczyć. Zakres rośnie o 2 do 15, potem dochodzi
 seria. Skok sprawdzamy po każdym treningu, gdy tylko średnia sięga
 zwykłego zakresu (do 12). Wypada, gdy z równoważności Epleya (średnia
-powtórzeń plus zapas) wychodzi na wyższym progu co najmniej `repsFrom`.
+powtórzeń plus zapas) wychodzi na wyższym progu co najmniej próg startu.
 Skok zabiera ze sobą powrót zakresu do 12 - wydłużony był mostem, nie celem.
-Gdy trenujesz ciężej, niż stoi w planie, a powtórzenia mieszczą się
-w zakresie, najpierw plan dogania ten ciężar (np. 27,5 → 30 kg), a zakres
+Gdy trenujesz ciężej, niż stoi w planie, a suma powtórzeń sięga progu
+startu, najpierw plan dogania ten ciężar (np. 27,5 → 30 kg), a zakres
 rusza dopiero przy następnym treningu - inaczej po przyjęciu karty plan
 miałby wydłużony zakres na ciężarze, którego nikt już nie bierze.
 Zakres z dołem od 12 wzwyż (np. 15-20) jest wyborem i zostaje. Zegarek
@@ -268,8 +298,8 @@ jedno powtórzenie. Serie też nie przybliżają skoku: czwarta seria nie
 sprawia, że pojedyncza może być cięższa. Przy przepaści większej niż
 około 18% powtórzenia do 15 jej nie zamkną; zostają serie, a skok przyjdzie
 dopiero, gdy powtórzenia urosną z zapasu albo zakres przy ćwiczeniu zostanie
-wydłużony ręcznie. *Konwencja: granica 15 i warunek „co najmniej dół
-zakresu na nowym ciężarze".*
+wydłużony ręcznie. *Konwencja: granica 15 i warunek „co najmniej próg
+startu na nowym ciężarze".*
 
 **Wyciąg, maszyna i hantle bez ograniczeń chodzą po progach kroku**
 (`StepLadder`, krok z ćwiczenia, domyślnie 2,5 kg), tych samych co na
@@ -388,8 +418,8 @@ jeśli minR >= repsTo:
         w przeciwnym razie          -> DODAJ SERIĘ
 ```
 
-`minR >= repsTo` czytaj od 21.11.2026 jako warunek tonażowy z początku
-rozdziału, a granicę 15 poniżej jako 12.
+`minR >= repsTo` czytaj jako warunek sumy z początku rozdziału (od 16.12.2026
+bez minimum w pojedynczej serii), „udźwignie" jako próg startu, a granicę 15 poniżej jako 12.
 
 Próg **5%** jest wyznaczony przez Twój sprzęt, nie przez literaturę: sztanga
 (1.8%) i wyciąg (~2.5%) wpadają poniżej, para hantli (9%) powyżej. Żadna
@@ -519,7 +549,8 @@ wychodziło jako pięć procent spadku.
 
 Wyjątki od tabeli:
 
-- **Cztery tygodnie poniżej dołu zakresu** (`minR < repsFrom`) to za duży
+- **Cztery tygodnie poniżej dołu zakresu** (suma poniżej `serie × repsFrom`,
+  od 16.12.2026 nie najsłabsza seria) to za duży
   ciężar, nie brak bodźca - w każdej fazie zejście o ~10%, odznaczone.
 - **Cel siłowy** albo komplet serii (`MAX_SETS`) - serii nie dokładamy
   (krok 5), zastój daje zejście o ~10%, jak dotąd.
@@ -582,14 +613,23 @@ zapasie kosztuje siłę przez utratę objętości.
 | 4×10, potem dwa razy 4×8 | **seria mniej: 4 → 3** | wyniki spadają; na masie wraca po jednym-dwóch treningach |
 | 4×10, potem 4×11, potem 4×12, RIR 0 | **podnieś przy 12** | powtórzenia rosły - to był postęp, nie zastój |
 
-**Uginanie hantli, plan 3×8-12 @ 16.8 kg, para hantli (9%)**
+**Wyciskanie hantli skos, plan 4×8-12 @ 26,8 kg, trening na 30 kg**
 
-| co zrobiłeś | propozycja | dlaczego |
+| co zrobiłeś na 30 kg | propozycja | dlaczego |
 |---|---|---|
-| 3×12, RIR 1 | **zakres 8-12 → 8-14** | skok ciężaru to 9%, za dużo |
-| 3×14, RIR 1 (po rozszerzeniu) | **zakres → 8-16** | wciąż poniżej 15 |
-| 3×16, RIR 1 | **dodaj serię: 3 → 4** | zakres wyczerpany |
-| 3×12, RIR 3 dwa razy | **dodaj serię** | objętość jest wąskim gardłem |
+| 11/9/8/7 | **26,8 → 30 kg** | 35 powtórzeń, potrzeba 24 |
+| 9/8/7/5 | **26,8 → 30 kg** | 29 powtórzeń, jedna piątka nie blokuje |
+| 6/6/6/6 | **26,8 → 30 kg** | równo 24 |
+| 7/6/5/5 | **cel 8 powtórzeń przy 30 kg** | 23, brakuje jednego |
+| dwie serie na 30, dwie na 26,8 | **cel powtórzeń** | niepełny komplet na 30 kg |
+
+**Uginanie hantli, plan 3×8-12 @ 16,8 kg**
+
+| co zrobiłeś | następny próg | propozycja | dlaczego |
+|---|---|---|---|
+| 3×12, RIR 0 | 18,6 kg | **16,8 → 18,6 kg** | wyjdzie około 7, zacząć wolno od 6 |
+| 3×12, RIR 0 | 20,4 kg | **zakres 8-12 → 8-14** | wyszłyby około 4 powtórzenia |
+| 3×15, RIR 0, zakres już do 15 | 25 kg | **dodaj serię: 3 → 4** | dalej za daleko, a powtórzeń jest już dużo |
 
 ---
 
