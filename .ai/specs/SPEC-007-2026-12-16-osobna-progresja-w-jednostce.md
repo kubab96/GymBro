@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-007 |
 | Data | 2026-12-16 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -129,3 +129,5 @@ Zapytania do bazy nie da się sprawdzić na JVM, więc samo zapytanie idzie prze
 | 2026-12-16 | /implement | start |
 | 2026-12-16 | /implement | historia po jednostce w `recentSessionsForMany`, `previousTime` z listą treningów tej samej jednostki (`sessionIdsOfSameUnit`), napis, dokumentacja. Test `poprzedni raz ... z dowolnej jednostki` przepisany na trening bez jednostki. Zapytanie sprawdzone przez `sqlite3` na duplikacie kopii z 16.12: dla B tylko treningi B (95, 91, 85, 66), dla C brak unoszenia, czyli „pierwszy raz" (K1, K4). Pokaz zmian wysłany |
 | 2026-12-16 | /runcheck | zielony. ✅ testy JVM 671, ✅ APK (`assembleDebug`). Schemat bazy i zegarek nie dotyczą. Ręcznie na telefonie zostają: widok B po treningu C (K1), karta po następnym B (K2), Progres bez zmian (K6). Telefon niepodłączony |
+| 2026-12-16 | /commit | reviewer: APPROVED; commit `99a3e6f` |
+| 2026-12-16 | /merge | `origin/master` bez obcych commitów, push na `origin/master`; status `done` |
