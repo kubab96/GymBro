@@ -52,11 +52,11 @@ Rozważane alternatywy:
 
 ## 5. Kryteria akceptacji
 
-- [ ] **K1.** Given zaznaczone ławki, stojaki, skrzynia, modlitewnik, drążek i poręcze, when otwieram „Sprzęt i obciążenia", then nie ma ich na liście, a sztanga, hantle, wyciągi, maszyny i ławka rzymska są.
-- [ ] **K2.** Given te same zaznaczenia, when otwieram „+ Dodaj sprzęt", then ławki i drążek dalej są zaznaczone i da się je odznaczyć.
+- [x] **K1.** Given zaznaczone ławki, stojaki, skrzynia, modlitewnik, drążek i poręcze, when otwieram „Sprzęt i obciążenia", then nie ma ich na liście, a sztanga, hantle, wyciągi, maszyny i ławka rzymska są.
+- [x] **K2.** Given te same zaznaczenia, when otwieram „+ Dodaj sprzęt", then ławki i drążek dalej są zaznaczone i da się je odznaczyć.
 - [x] **K3.** Given sztanga i ławka bez stojaków, when włączony jest filtr sprzętu, then wyciskania leżąc dalej nie ma, a po zaznaczeniu stojaków jest.
 - [x] **K4.** Given własna maszyna z błędnymi polami używana przez ćwiczenie, when dotykam „Usuń" i wracam, then pola mają wartości sprzed wejścia, a Zapisz nie jest zablokowany.
-- [ ] **K5.** Given niedokończony własny sprzęt, when dotykam jeszcze raz zakładki Profil, then jest pytanie, a dotknięcie obok niego zostawia mnie w formularzu z wpisanymi danymi.
+- [x] **K5.** Given niedokończony własny sprzęt, when dotykam jeszcze raz zakładki Profil, then jest pytanie, a dotknięcie obok niego zostawia mnie w formularzu z wpisanymi danymi.
 - [x] **K6.** Given własna pozycja bez ciężaru (gumy), when otwieram listę, then ją widzę i mogę usunąć.
 
 ## 6. Zmiany w bazie danych
@@ -112,3 +112,4 @@ TAK, telefon, `ui/ProfileScreen.kt`:
 | 2026-12-28 | /runcheck | 737 testów, 0 błędów; assembleDebug OK |
 | 2026-12-28 | /commit | recenzja: APPROVED. Telefon odłączony: niewgrane, K1, K2 i K5 czekają na sprawdzenie na ekranie; K4 prześledzone w kodzie |
 | 2026-12-28 | /merge | commit `7963ec1`, push na `origin/master` |
+| 2026-12-28 | /implement | wgrane na telefon, baza przed i po identyczna. K1, K2 i K5 sprawdzone na ekranie, bez zapisywania |
