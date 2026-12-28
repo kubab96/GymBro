@@ -321,4 +321,20 @@ class GearWeightsTest {
         assertNotNull(GearWeights.loading(30.0, GearItem.of(Equipment.BARBELL), inv))
         assertNull(GearWeights.loading(30.0, co25, inv))
     }
+
+    /** „Co 5 kg" na suwnicy dotyczy sprzętu, więc nie da się go ustawić w jednej jednostce, a w drugiej nie. */
+    @Test
+    fun `krok pozycji obowiazuje kazde jej cwiczenie`() {
+        val suwnica = GearItem.of(Equipment.MACHINE)
+        val co5 = GearForm.of(suwnica, inv).copy(choice = StepChoice.KG_5).applyTo(suwnica)
+        listOf("Suwnica" to 1L, "Suwnica jednonóż" to 2L, "Wspięcia na palce na suwnicy" to 3L).forEach { (nazwa, plan) ->
+            val pozycja = pl.gymbro.data.PlanItem(
+                planId = plan, exerciseId = plan, position = 0, targetKg = 100.0, sets = 3,
+                repsFrom = 8, repsTo = 12, restSec = 120, exerciseName = nazwa,
+                equipment = Equipment.MACHINE, gear = co5
+            )
+            assertEquals(nazwa, 105.0, GearWeights.next(pozycja.targetKg, pozycja.gear, inv, up = true), 0.001)
+            assertEquals(nazwa, 95.0, GearWeights.next(pozycja.targetKg, pozycja.gear, inv, up = false), 0.001)
+        }
+    }
 }

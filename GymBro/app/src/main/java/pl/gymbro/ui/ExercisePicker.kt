@@ -1,5 +1,6 @@
 package pl.gymbro.ui
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,12 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.SportsGymnastics
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,19 +39,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import pl.gymbro.data.GearItem
 import pl.gymbro.data.Equipment
 import pl.gymbro.data.Exercise
 import pl.gymbro.data.ExerciseRepository
+import pl.gymbro.data.Gear
+import pl.gymbro.data.GearDraft
+import pl.gymbro.data.GymRepository
+import pl.gymbro.data.Inventory
 import pl.gymbro.data.TextSearch
 import pl.gymbro.data.UserProfile
-import pl.gymbro.gym.Loading
 import pl.gymbro.gym.MuscleMap
+import pl.gymbro.gym.exerciseMissing
+import pl.gymbro.gym.weightsLabel
 
 /**
  * Dodawanie ćwiczeń do jednostki - cały ekran, nie okno.
@@ -68,6 +73,8 @@ import pl.gymbro.gym.MuscleMap
 @Composable
 internal fun ExercisePickerScreen(
     profile: UserProfile,
+    /** Do podpisu przy sprzęcie i podglądu ciężarów w formularzu. */
+    inventory: Inventory,
     /** Ćwiczenia, które już są w jednostce - do podpisu, nie do blokady. */
     alreadyIn: Set<Long>,
     onBack: () -> Unit,
@@ -77,9 +84,12 @@ internal fun ExercisePickerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { ExerciseRepository(context) }
+    val gymRepo = remember { GymRepository(context) }
 
     var all by remember { mutableStateOf<List<Exercise>>(emptyList()) }
     var unused by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var gearBase by remember { mutableStateOf<GearDraft?>(null) }
+    var saving by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var muscle by remember { mutableStateOf<String?>(null) }
     var showAll by remember { mutableStateOf(false) }
@@ -89,6 +99,7 @@ internal fun ExercisePickerScreen(
 
     suspend fun reload() {
         val loaded = withContext(Dispatchers.IO) { repo.all() to repo.unusedIds() }
+        gearBase = withContext(Dispatchers.IO) { gymRepo.gear() }
         // Polski porządek alfabetu, nie bajtowy z SQLite: tam „Ściąganie"
         // i „Łydki" lądowały na samym końcu, za „Zwisem".
         val collator = java.text.Collator.getInstance(java.util.Locale("pl", "PL"))
@@ -98,17 +109,30 @@ internal fun ExercisePickerScreen(
     LaunchedEffect(Unit) { reload() }
 
     val editing = form
-    if (editing != null) {
+    val base = gearBase
+    if (editing != null && base != null) {
         ExerciseFormScreen(
             existing = editing.takeIf { it.id != 0L },
+            base = base,
+            taken = all.filter { it.id != editing.id }.mapTo(mutableSetOf()) { it.name },
+            saving = saving,
+            inventory = inventory,
             canDelete = editing.id in unused,
             onBack = { form = null },
-            onSave = { saved ->
-                scope.launch {
+            onSave = { saved, start, gear ->
+                // Drugie dotknięcie w trakcie zapisu wstawiałoby to samo jeszcze raz.
+                if (!saving) scope.launch {
+                    saving = true
                     val id = withContext(Dispatchers.IO) {
-                        if (saved.id == 0L) repo.insert(saved) else { repo.update(saved); saved.id }
+                        // Nazwa zajęta w międzyczasie: świeża lista powie to na
+                        // formularzu, zamiast wywrócić aplikację razem z jednostką.
+                        runCatching { repo.save(saved, start, gear) }
+                            .onFailure { if (it !is SQLiteConstraintException) throw it }
+                            .getOrNull()
                     }
+                    saving = false
                     reload()
+                    if (id == null) return@launch
                     // Świeżo utworzone od razu zaznaczone - po to się je tworzyło.
                     if (saved.id == 0L && id > 0 && id !in picked) picked = picked + id
                     form = null
@@ -131,10 +155,10 @@ internal fun ExercisePickerScreen(
     val words = remember(query) { TextSearch.words(query) }
     val visible = all.filter { e ->
         (muscle == null || e.muscleGroup.equals(muscle, ignoreCase = true)) &&
-            (!gear.limited || showAll || profile.canDoExercise(e.name, e.equipment)) &&
+            (!gear.limited || showAll || profile.canDo(e)) &&
             TextSearch.matches(
                 words,
-                TextSearch.fold(e.name + " " + e.muscleGroup + " " + equipmentName(e.equipment))
+                TextSearch.fold(e.name + " " + e.muscleGroup + " " + equipmentName(e.equipment) + " " + e.gear.name)
             )
     }
     val byId = remember(all) { all.associateBy { it.id } }
@@ -208,6 +232,8 @@ internal fun ExercisePickerScreen(
         ) {
             OutlinedButton(
                 onClick = { form = Exercise(name = "", equipment = Equipment.BARBELL, muscleGroup = "") },
+                // Formularz otwarty przed wczytaniem sprzętu nie miałby z czego wybierać.
+                enabled = gearBase != null,
                 modifier = Modifier.weight(1f)
             ) { Text("+ Nowe ćwiczenie") }
             Button(
@@ -262,7 +288,7 @@ private fun ExerciseRow(
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(exercise.name, style = MaterialTheme.typography.bodyLarge)
             Text(
-                exercise.muscleGroup + " · " + equipmentName(exercise.equipment).lowercase() +
+                exercise.muscleGroup + " · " + exercise.gear.name.replaceFirstChar { it.lowercase() } +
                     if (inUnit) " · już w tej jednostce" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (inUnit) MaterialTheme.colorScheme.tertiary
@@ -274,6 +300,9 @@ private fun ExerciseRow(
         }
     }
 }
+
+/** Co leży na formularzu ćwiczenia: wybór sprzętu, katalog, własna pozycja. */
+private enum class FormSub { NONE, CHOOSE, CATALOG, OWN }
 
 /**
  * Ćwiczenie w bibliotece: nowe albo poprawiane - cały ekran.
@@ -289,17 +318,77 @@ private fun ExerciseRow(
 @Composable
 internal fun ExerciseFormScreen(
     existing: Exercise?,
+    /** Baza sprzętu z zapisu; dodane tutaj idzie do niej dopiero z ćwiczeniem. */
+    base: GearDraft,
+    /** Nazwy pozostałych ćwiczeń. */
+    taken: Set<String>,
+    saving: Boolean,
+    inventory: Inventory,
     canDelete: Boolean,
     onBack: () -> Unit,
-    onSave: (Exercise) -> Unit,
+    /** Ćwiczenie, sprzęt z chwili otwarcia formularza i sprzęt po zmianach. */
+    onSave: (Exercise, GearDraft, GearDraft) -> Unit,
     onDelete: () -> Unit
 ) {
-    ScreenBackHandler(onBack = onBack)
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var muscle by remember { mutableStateOf(existing?.muscleGroup ?: "") }
-    var equipment by remember { mutableStateOf(existing?.equipment ?: Equipment.BARBELL) }
-    var step by remember { mutableStateOf(existing?.stepKg?.let { Loading.fmt(it) } ?: "") }
+    // Sprzęt dodany stąd też jest szkicem: porzucone ćwiczenie nie ma
+    // zostawiać w Profilu maszyny, o której nikt więcej nie pamięta.
+    // Różnicę liczy się względem stanu, z którego szkic wyszedł - świeższa baza
+    // wyglądałaby na sprzęt usunięty w formularzu.
+    val start = remember { base }
+    var gear by remember { mutableStateOf(start) }
+    var gearId by remember { mutableStateOf(existing?.gear?.id?.takeIf { it != 0L }) }
+    var sub by remember { mutableStateOf(FormSub.NONE) }
     var confirmDelete by remember { mutableStateOf(false) }
+    val chosen = gear.byId(gearId)
+
+    // Wybór sprzętu nakłada się na formularz, a pola zostają w pamięci -
+    // powrót z nową maszyną zastaje nazwę i partię tak, jak były.
+    when (sub) {
+        FormSub.CHOOSE -> {
+            GearChoiceScreen(
+                title = "Na czym robisz?",
+                items = gear.choices, selected = gearId, barKg = inventory.barKg,
+                onBack = { sub = FormSub.NONE },
+                onAdd = { sub = FormSub.CATALOG },
+                onPick = { gearId = it.id; sub = FormSub.NONE }
+            )
+            return
+        }
+        FormSub.CATALOG -> {
+            GearChoiceScreen(
+                title = "Dodaj sprzęt",
+                items = gear.items.filter { it.equipment != null && it.kind.selectable },
+                selected = gearId, barKg = inventory.barKg,
+                onBack = { sub = FormSub.CHOOSE },
+                onOwn = { sub = FormSub.OWN },
+                onPick = {
+                    // Pusta lista w Profilu znaczy „mam wszystko". Zaznaczona na
+                    // niej jedna maszyna schowałaby ćwiczenia na całej reszcie.
+                    if (gear.owned.isNotEmpty()) gear = gear.mark(setOf(it.id), true)
+                    gearId = it.id
+                    sub = FormSub.NONE
+                }
+            )
+            return
+        }
+        FormSub.OWN -> {
+            OwnGearScreen(
+                inventory = inventory,
+                onBack = { sub = FormSub.CATALOG },
+                onAdd = {
+                    val z = gear.put(it.copy(owned = gear.owned.isNotEmpty()))
+                    gear = z
+                    gearId = z.items.last().id
+                    sub = FormSub.NONE
+                }
+            )
+            return
+        }
+        FormSub.NONE -> Unit
+    }
+    ScreenBackHandler(onBack = onBack)
 
     Column(Modifier.fillMaxSize().imePadding()) {
         StepHeader(if (existing == null) "Nowe ćwiczenie" else "Popraw ćwiczenie", 0, 1, onBack)
@@ -333,52 +422,16 @@ internal fun ExerciseFormScreen(
                 )
             }
 
-            FieldLabel("Sprzęt")
-            Text(
-                "Decyduje o tym, jak liczymy ciężar - przy sztandze i hantlach z talerzy.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            Equipment.entries.chunked(2).forEach { pair ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    pair.forEach { eq ->
-                        if (eq == equipment) {
-                            Button(
-                                onClick = { equipment = eq },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(equipmentName(eq), maxLines = 1) }
-                        } else {
-                            OutlinedButton(
-                                onClick = { equipment = eq },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(equipmentName(eq), maxLines = 1) }
-                        }
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-
-            // Krok tylko tam, gdzie nie wynika z talerzy. Przy sztandze byłby
-            // polem, które nic nie robi.
-            if (!equipment.isPlateLoaded) {
-                FieldLabel("Krok ciężaru (kg)")
-                OutlinedTextField(
-                    value = step,
-                    onValueChange = { step = it },
-                    placeholder = { Text(Loading.fmt(GearItem.startStep(equipment))) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "O tyle zmieniają ciężar plus i minus - tu i na zegarku. Przepisz z tabliczki " +
-                        "przy maszynie. Puste pole to ${Loading.fmt(GearItem.startStep(equipment))} kg.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            FieldLabel("Na czym robisz?")
+            SettingsGroup {
+                SettingsRow(
+                    title = chosen?.name ?: "Wybierz sprzęt",
+                    subtitle = chosen?.weightsLabel(inventory.barKg),
+                    icon = if (chosen?.kind == Gear.BODYWEIGHT) Icons.Filled.SportsGymnastics
+                    else Icons.Filled.FitnessCenter,
+                    first = true,
+                    chevron = true,
+                    onClick = { sub = FormSub.CHOOSE }
                 )
             }
 
@@ -391,21 +444,30 @@ internal fun ExerciseFormScreen(
             Spacer(Modifier.height(12.dp))
         }
 
+        val brak = exerciseMissing(name, chosen, taken)
+        if (brak != null) {
+            Text(
+                brak,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
         Button(
             onClick = {
+                val g = chosen ?: return@Button
+                val e = g.equipment ?: return@Button
                 onSave(
-                    (existing ?: Exercise(name = "", equipment = equipment, muscleGroup = "", isCustom = true))
-                        .copy(
-                            name = name.trim(),
-                            equipment = equipment,
-                            muscleGroup = muscle.trim().ifEmpty { "inne" },
-                            // Krok ma sens wyłącznie przy sprzęcie bez talerzy.
-                            stepKg = if (equipment.isPlateLoaded) null
-                            else step.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
-                        )
+                    (existing ?: Exercise(name = "", equipment = e, muscleGroup = "", isCustom = true)).copy(
+                        name = name.trim(),
+                        equipment = e,
+                        muscleGroup = muscle.trim().ifEmpty { "inne" },
+                        gear = g
+                    ),
+                    start, gear
                 )
             },
-            enabled = name.isNotBlank(),
+            enabled = brak == null && !saving,
             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
         ) { Text(if (existing == null) "Utwórz ćwiczenie" else "Zapisz zmiany") }
     }

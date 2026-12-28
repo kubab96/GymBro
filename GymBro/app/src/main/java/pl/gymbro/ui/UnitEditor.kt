@@ -75,6 +75,8 @@ import pl.gymbro.data.UserProfile
 import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.Loading
 import pl.gymbro.gym.PlanVolume
+import pl.gymbro.gym.asksForWeight
+import pl.gymbro.gym.weightsLabel
 
 // ---- Edytor jednostki ---------------------------------------------------------
 
@@ -153,6 +155,7 @@ internal fun UnitEditorScreen(
     if (picking) {
         ExercisePickerScreen(
             profile = profile,
+            inventory = inventory,
             alreadyIn = draft.items.map { it.exerciseId }.toSet(),
             onBack = { picking = false },
             onAdd = { chosen ->
@@ -292,7 +295,7 @@ private fun summaryPills(item: PlanItem, inventory: Inventory): List<String> = b
     add(if (item.hasRepRange) "${item.sets} × ${item.repGoal}" else plural(item.sets, "seria", "serie", "serii"))
     if (item.hasTargetWeight) {
         add("${Loading.fmt(GearWeights.nearest(item.targetKg, item.gear, inventory))} ${item.equipment.weightUnitLabel}")
-    } else add("bez ciężaru")
+    } else add(if (item.gear.asksForWeight) "bez ciężaru" else "masa ciała")
     if (item.hasRest) add("${item.restSec / 60}:%02d".format(item.restSec % 60))
     if (item.progress != ProgressMode.ALL) add(item.progress.label.lowercase())
 }
@@ -472,6 +475,15 @@ private fun ExerciseCard(
 
             // ---- Ciężar ----
             FieldLabel("Ciężar")
+            // Skąd biorą się progi plusa i minusa. Krok 2,5 zamiast 1,15 kg nie
+            // dawał się wytłumaczyć niczym, co stało na tym ekranie.
+            Text(
+                listOfNotNull(item.gear.name, item.gear.weightsLabel(inventory.barKg).takeIf { item.gear.asksForWeight })
+                    .joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
             if (item.hasTargetWeight) {
                 Stepper(
                     label = "${Loading.fmt(item.targetKg)} ${item.equipment.weightUnitLabel}",
@@ -489,17 +501,21 @@ private fun ExerciseCard(
                     Text("Bez zadanego ciężaru")
                 }
             } else {
-                Text(
-                    "Bez ciężaru - zapytam o niego przy pierwszej serii. Przy masie ciała " +
-                        "zostaw tak.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (item.gear.asksForWeight) {
+                    Text(
+                        "Bez ciężaru - ustaw go, jeśli ma rosnąć.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedButton(onClick = {
                     // Start od najmniejszego ciężaru, który da się nałożyć -
                     // przy sztandze to sam gryf, przy maszynie pierwsza płyta.
                     onChange(item.copy(targetKg = GearWeights.lightest(item.gear, inventory)))
-                }, modifier = Modifier.padding(top = 6.dp)) { Text("Ustaw ciężar") }
+                }, modifier = Modifier.padding(top = 6.dp)) {
+                    // Pas albo kamizelka przy dipach: ciężar jest dodatkiem, nie brakiem.
+                    Text(if (item.gear.asksForWeight) "Ustaw ciężar" else "Dołóż ciężar")
+                }
             }
 
             // ---- Przerwa ----

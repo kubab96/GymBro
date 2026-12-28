@@ -20,7 +20,12 @@ enum class GearGroup(val label: String) {
     FREE_WEIGHTS("Wolne ciężary"),
     BENCHES("Ławki i stojaki"),
     CABLES("Wyciągi"),
-    MACHINES("Maszyny"),
+    // Osiemnaście maszyn w jednym dziale trzeba było przewijać w całości.
+    LEGS("Maszyny na nogi"),
+    CHEST("Maszyny na klatkę i barki"),
+    BACK("Maszyny na plecy"),
+    ARMS("Maszyny na ręce i brzuch"),
+    MACHINES("Inne maszyny"),
     BODYWEIGHT("Drążki, poręcze, taśmy"),
     BANDS("Gumy"),
     OTHER("Inne")
@@ -67,7 +72,9 @@ enum class Gear(
     val equipment: Equipment? = null,
     val load: GearLoad = GearLoad.NONE,
     /** Nazwy z dawnej kolumny `owned_equipment`, które znaczą też tę pozycję. */
-    private val formerly: Set<String> = emptySet()
+    private val formerly: Set<String> = emptySet(),
+    /** Inne słowa, po których się tego szuka - w nazwie bywa odmienione („łydek"). */
+    val also: String = ""
 ) {
     BARBELL("Sztanga prosta", GearGroup.FREE_WEIGHTS, setOf(Equipment.BARBELL), Equipment.BARBELL, GearLoad.PLATES),
     EZ_BAR("Gryf łamany", GearGroup.FREE_WEIGHTS, setOf(Equipment.BARBELL), Equipment.BARBELL, GearLoad.PLATES),
@@ -101,21 +108,21 @@ enum class Gear(
     CABLE("Wyciąg regulowany", GearGroup.CABLES, setOf(Equipment.CABLE), Equipment.CABLE, GearLoad.RANGES),
     CABLE_CROSSOVER("Brama (dwa wyciągi)", GearGroup.CABLES, setOf(Equipment.CABLE), Equipment.CABLE, GearLoad.RANGES, setOf("CABLE")),
 
-    LEG_PRESS("Suwnica", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    HACK_SQUAT("Maszyna do hack przysiadu", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    LEG_EXTENSION("Maszyna do prostowania nóg", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "LEG_EXT_CURL"),
-    LEG_CURL("Maszyna do uginania nóg", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "LEG_EXT_CURL"),
-    ABDUCTOR("Maszyna do odwodzenia i przywodzenia nóg", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    CALF_MACHINE("Maszyna do łydek", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    CHEST_PRESS("Maszyna do wyciskania na klatkę", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    PEC_DECK("Maszyna butterfly", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    SHOULDER_MACHINE("Maszyna do wyciskania nad głowę", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    ROW_MACHINE("Maszyna do wiosłowania", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    PULLDOWN_MACHINE("Maszyna do ściągania z góry", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "ROW_MACHINE"),
-    ASSISTED("Maszyna do podciągania i dipów z asystą", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
-    BICEPS_MACHINE("Maszyna na biceps", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "ARM_MACHINE"),
-    TRICEPS_MACHINE("Maszyna na triceps", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "ARM_MACHINE"),
-    AB_MACHINE("Maszyna na brzuch", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
+    LEG_PRESS("Suwnica", GearGroup.LEGS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM, also = "leg press wypychanie"),
+    HACK_SQUAT("Maszyna do hack przysiadu", GearGroup.LEGS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
+    LEG_EXTENSION("Maszyna do prostowania nóg", GearGroup.LEGS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "LEG_EXT_CURL", also = "uda czworogłowe nogi"),
+    LEG_CURL("Maszyna do uginania nóg", GearGroup.LEGS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "LEG_EXT_CURL", also = "uda dwugłowe nogi"),
+    ABDUCTOR("Maszyna do odwodzenia i przywodzenia nóg", GearGroup.LEGS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM, also = "odwodziciele przywodziciele uda"),
+    CALF_MACHINE("Maszyna do łydek", GearGroup.LEGS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM, also = "łydki"),
+    CHEST_PRESS("Maszyna do wyciskania na klatkę", GearGroup.CHEST, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM, also = "klatka"),
+    PEC_DECK("Maszyna butterfly", GearGroup.CHEST, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
+    SHOULDER_MACHINE("Maszyna do wyciskania nad głowę", GearGroup.CHEST, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM, also = "barki"),
+    ROW_MACHINE("Maszyna do wiosłowania", GearGroup.BACK, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM, also = "plecy"),
+    PULLDOWN_MACHINE("Maszyna do ściągania z góry", GearGroup.BACK, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "ROW_MACHINE", also = "plecy ściąganie"),
+    ASSISTED("Maszyna do podciągania i dipów z asystą", GearGroup.BACK, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
+    BICEPS_MACHINE("Maszyna na biceps", GearGroup.ARMS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "ARM_MACHINE"),
+    TRICEPS_MACHINE("Maszyna na triceps", GearGroup.ARMS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM + "ARM_MACHINE"),
+    AB_MACHINE("Maszyna na brzuch", GearGroup.ARMS, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM, also = "mięśnie brzucha"),
     SMITH("Maszyna Smitha", GearGroup.MACHINES, setOf(Equipment.MACHINE), Equipment.MACHINE, GearLoad.RANGES, GYM),
     MULTI_GYM(
         "Atlas", GearGroup.MACHINES,

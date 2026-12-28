@@ -56,4 +56,19 @@ class GearCatalogTest {
         Gear.entries.filter { it.load != GearLoad.NONE }.forEach { assertNotNull(it.name, it.equipment) }
         assertTrue(Gear.entries.filter { it.group == GearGroup.OTHER }.all { it.equipment == null })
     }
+
+    @Test
+    fun `szukanie bez ogonkow znajduje maszyny`() {
+        fun szukaj(q: String) = Gear.entries.filter { it.selectable }.filter { g ->
+            val poz = GearItem(1, g.label, g, g.equipment, g.load)
+            TextSearch.matches(TextSearch.words(q), TextSearch.fold(gearSearchText(poz)))
+        }
+        assertTrue(Gear.CALF_MACHINE in szukaj("lydki"))
+        assertTrue(Gear.CALF_MACHINE in szukaj("łydek"))
+        assertTrue(Gear.LEG_PRESS in szukaj("suwnica"))
+        assertTrue(Gear.ADJ_BENCH in szukaj("lawka"))
+        assertTrue(Gear.ROW_MACHINE in szukaj("wioslo"))
+        assertTrue(Gear.CALF_MACHINE !in szukaj("butterfly"))
+        assertTrue(szukaj("xyz").isEmpty())
+    }
 }

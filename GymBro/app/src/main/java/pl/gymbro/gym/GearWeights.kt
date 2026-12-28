@@ -1,5 +1,6 @@
 package pl.gymbro.gym
 
+import pl.gymbro.data.Equipment
 import pl.gymbro.data.GearItem
 import pl.gymbro.data.GearLoad
 import pl.gymbro.data.Inventory
@@ -34,11 +35,14 @@ object GearWeights {
     /** Tryb składania z talerzy; null, gdy na tej pozycji nie składa się z nich nic. */
     private fun mode(gear: GearItem, inv: Inventory): LoadMode? {
         val equipment = gear.equipment ?: return null
-        return if (gear.load == GearLoad.PLATES) LoadMode.of(equipment, inv) else null
+        if (gear.load != GearLoad.PLATES) return null
+        // Maszyna na krążki (suwnica) ładuje się jak sztanga: po równo na dwie strony.
+        return LoadMode.of(if (equipment.isPlateLoaded) equipment else Equipment.BARBELL, inv)
     }
 
+    /** Talerze z gryfem tej pozycji. Maszyna bez podanej masy waży zero - gryf ze sztangi jej nie dotyczy. */
     private fun own(gear: GearItem, inv: Inventory): Inventory =
-        gear.barKg?.let { inv.copy(barKg = it) } ?: inv
+        (gear.barKg ?: if (gear.equipment?.isPlateLoaded == false) 0.0 else null)?.let { inv.copy(barKg = it) } ?: inv
 
     private fun stacked(gear: GearItem): Boolean =
         gear.load == GearLoad.RANGES && gear.ranges.isNotEmpty()
@@ -128,6 +132,18 @@ object GearWeights {
         }
         if (stacked(gear)) return rungs(gear, WHEEL_MAX)
         return listOf(0.0) + StepLadder.rungs(0.0, null, (WHEEL_MAX / StepLadder.next(0.0, null, true)).toInt())
+    }
+
+    /**
+     * Kilka kolejnych ciężarów do pokazania na ekranie sprzętu („35 → 36,15 → 37,5").
+     *
+     * Od okolic trzydziestu pięciu kilo, nie od pierwszej płyty: przy kilku
+     * zakresach tam zwykle widać przejście, a na dole stosu nikt nie trenuje.
+     */
+    fun preview(gear: GearItem, inv: Inventory, count: Int = 4): List<Double> {
+        val progi = all(gear, inv).filter { it > 0.0 }
+        val od = progi.indexOfLast { it <= 35.0 + EPS }.coerceIn(0, (progi.size - count).coerceAtLeast(0))
+        return progi.drop(od).take(count)
     }
 
     /** Najlżejszy ciężar na początek: sam gryf, najmniejsza para hantli, pierwsza płyta. */

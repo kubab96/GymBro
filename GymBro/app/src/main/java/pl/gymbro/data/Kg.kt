@@ -21,8 +21,8 @@ fun roundKg(value: Double): Double = Math.round(value * 100.0) / 100.0
  * znać - i to jest konwencja, nie pomiar. Dwa i pół kilograma pasuje do
  * wielu stosów i do żadnego dokładnie; stos w funtach ma progi co 5,67 kg
  * (12,5 funta), a wtedy każda liczba z tej drabinki jest obok. Dlatego to
- * jest wartość **startowa**: prawdziwy krok ustawia się przy ćwiczeniu
- * ([Exercise.stepKg]), raz, patrząc na tabliczkę przy maszynie.
+ * jest wartość **startowa**: prawdziwy krok ustawia się w Profilu przy pozycji
+ * sprzętu ([GearItem.ranges]), raz, patrząc na tabliczkę przy maszynie.
  */
 const val DEFAULT_STEP_KG = 2.5
 

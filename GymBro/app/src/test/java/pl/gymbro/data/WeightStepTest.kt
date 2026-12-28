@@ -83,11 +83,12 @@ class WeightStepTest {
         assertTrue(!Equipment.MACHINE.isPlateLoaded)
     }
 
-    /** Krok nowego ćwiczenia jest pusty, nie zerowy - puste znaczy konwencja. */
+    /** Krok należy do sprzętu, nie do ćwiczenia - nowe bierze go z pozycji swojego rodzaju. */
     @Test
-    fun `nowe cwiczenie nie ma wlasnego kroku`() {
+    fun `nowe cwiczenie chodzi krokiem swojego sprzetu`() {
         val e = Exercise(name = "Prostowanie", equipment = Equipment.CABLE, muscleGroup = "triceps")
-        assertEquals(null, e.stepKg)
-        assertEquals(DEFAULT_STEP_KG, stepOrDefault(e.stepKg), 0.0001)
+        assertEquals(DEFAULT_STEP_KG, e.gear.singleStep!!, 0.0001)
+        val k = Exercise(name = "Zamach", equipment = Equipment.KETTLEBELL, muscleGroup = "nogi")
+        assertEquals(GearItem.KETTLEBELL_STEP_KG, k.gear.singleStep!!, 0.0001)
     }
 }

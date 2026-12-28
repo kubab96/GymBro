@@ -53,7 +53,7 @@ data class GearItem(
     val owned: Boolean = false,
     val isCustom: Boolean = false
 ) {
-    /** Krok jedynego zakresu bez granicy - tyle umie pokazać pole „Krok ciężaru". */
+    /** Krok jedynego zakresu bez granicy; null, gdy stos jest bardziej złożony. */
     val singleStep: Double? get() = ranges.singleOrNull()?.takeIf { it.to == null }?.step
 
     companion object {

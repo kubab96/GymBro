@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingFlat
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SportsGymnastics
 import androidx.compose.material.icons.filled.Storage
@@ -79,7 +77,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.Cache
 import pl.gymbro.data.Equipment
+import pl.gymbro.data.Gear
+import pl.gymbro.data.GearDraft
 import pl.gymbro.data.GearGroup
+import pl.gymbro.data.GearItem
+import pl.gymbro.data.GearLoad
 import pl.gymbro.data.GymRepository
 import pl.gymbro.data.HealthRepository
 import pl.gymbro.data.Inventory
@@ -98,6 +100,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import pl.gymbro.gym.Loading
+import pl.gymbro.gym.weightsLabel
 
 /**
  * Ekran Profilu, na którym aktualnie stoimy.
@@ -107,7 +110,7 @@ import pl.gymbro.gym.Loading
  * długiej stronie: zgody, kod parowania i talerze między wzrostem a celem,
  * a połowa tego dotyczy rzeczy ustawianych raz na zawsze.
  */
-private enum class ProfileSub { NONE, GOAL, GEAR, GEAR_PICK, WATCH, HEALTH, DATA }
+private enum class ProfileSub { NONE, GOAL, GEAR, GEAR_PICK, GEAR_NEW, GEAR_EDIT, GEAR_MOVE, WATCH, HEALTH, DATA }
 
 /**
  * Profil: dane do wzorów oraz to, czym dysponujesz.
@@ -117,12 +120,13 @@ private enum class ProfileSub { NONE, GOAL, GEAR, GEAR_PICK, WATCH, HEALTH, DATA
  * **Domyślnie nic nie jest ograniczone.** Aplikacja zakłada pełną siłownię
  * i dowolne obciążenia, dopóki sam nie powiesz inaczej. Odwrotne założenie
  * byłoby arogancją - program nie ma prawa twierdzić, że czegoś nie masz.
- * Sprzęt i talerze pojawiają się dopiero po włączeniu „Dostosuj sprzęt oraz
- * obciążenia".
+ * Filtr planów i liczenie z własnych talerzy działają dopiero po włączeniu
+ * „Dostosuj sprzęt i obciążenia". Lista sprzętu jest widoczna zawsze, bo z jej
+ * ciężarów liczy się plus i minus także bez tego przełącznika.
  *
  * **Pytamy tylko o to, co masz.** Sekcja obciążeń dopasowuje się do dodanego
- * sprzętu: bez sztangi nie ma pytania o gryf, bez sprzętu ładowanego talerzami
- * nie ma w ogóle o czym rozmawiać.
+ * sprzętu: masa gryfu stoi przy sztandze, a bez sprzętu ładowanego talerzami
+ * nie ma pytania o talerze.
  *
  * **Jeden przycisk Zapisz na cały ekran**, w nagłówku, czynny dopiero po
  * zmianie. Wyjście z zakładki z niezapisanymi zmianami pyta, co z nimi
@@ -150,14 +154,28 @@ fun ProfileScreen() {
     val cachedInventory = remember { Cache.peek<Inventory>(Cache.INVENTORY) }
     var profile by remember { mutableStateOf(cachedProfile ?: UserProfile()) }
     var inventory by remember { mutableStateOf(cachedInventory) }
-    var loaded by remember { mutableStateOf(cachedProfile != null && cachedInventory != null) }
+    val cachedGear = remember { Cache.peek<GearDraft>(Cache.GEAR) }
+    var savedGear by remember { mutableStateOf(cachedGear ?: GearDraft()) }
+    var loaded by remember {
+        mutableStateOf(cachedProfile != null && cachedInventory != null && cachedGear != null)
+    }
 
-    // Szkic. Wzrost, rok i gryf jako tekst, bo tak się je wpisuje - w szkicu
+    // Szkic. Wzrost i rok jako tekst, bo tak się je wpisuje - w szkicu
     // profilu lądują dopiero przy zapisie, po sprawdzeniu.
     var draft by remember { mutableStateOf(profile) }
     var height by remember { mutableStateOf(profile.heightCm?.let { Loading.fmt(it) } ?: "") }
     var birthYear by remember { mutableStateOf(profile.birthYear?.toString() ?: "") }
-    var barText by remember { mutableStateOf(cachedInventory?.let { Loading.fmt(it.barKg) } ?: "") }
+    var gear by remember { mutableStateOf(savedGear) }
+    // Na ekranie pozycji stoi coś, czego nie da się zapisać - np. zakresy, które
+    // na siebie nachodzą. Szkic trzyma wtedy ostatnią poprawną wersję.
+    var gearBroken by remember { mutableStateOf(false) }
+    var leavingGear by remember { mutableStateOf(false) }
+    // Które ćwiczenia stoją na której pozycji - do pytania o zamiennik.
+    var gearUsage by remember { mutableStateOf<Map<Long, List<String>>>(emptyMap()) }
+    var editedGear by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Pozycja sprzed wejścia na jej ekran - do niej wraca „Nie zapisuj".
+    var gearBefore by remember { mutableStateOf<GearItem?>(null) }
+    var closedGear by remember { mutableStateOf<Set<GearGroup>>(emptySet()) }
     var plates by remember { mutableStateOf(cachedInventory?.plates ?: emptyList()) }
     // Nowe talerze dostają numery ujemne, żeby dało się je poprawić i usunąć
     // jeszcze przed zapisem - bez numeru dwa nowe talerze byłyby nie do
@@ -321,7 +339,7 @@ fun ProfileScreen() {
     }
 
     /** Stan z bazy staje się i stanem zapisanym, i szkicem. */
-    fun adopt(p: UserProfile, inv: Inventory) {
+    fun adopt(p: UserProfile, inv: Inventory, g: GearDraft) {
         profile = Cache.put(Cache.PROFILE, p)
         inventory = Cache.put(Cache.INVENTORY, inv)
         draft = p
@@ -330,7 +348,11 @@ fun ProfileScreen() {
         // na zmieniony.
         height = p.heightCm?.let { Loading.fmt(it) } ?: ""
         birthYear = p.birthYear?.toString() ?: ""
-        barText = Loading.fmt(inv.barKg)
+        savedGear = Cache.put(Cache.GEAR, g)
+        gear = g
+        gearBroken = false
+        // Po zapisie „Nie zapisuj" ma wracać do zapisanego, nie do wersji sprzed niego.
+        gearBefore = g.byId(editedGear)
         plates = inv.plates
     }
 
@@ -340,27 +362,32 @@ fun ProfileScreen() {
     val birthVal = birthYear.trim().toIntOrNull()
     val thisYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     val birthOk = birthYear.isBlank() || (birthVal != null && birthVal in 1900..thisYear)
-    val barVal = barText.trim().replace(',', '.').toDoubleOrNull()
-    val barOk = barVal != null && barVal > 0.0
+    // Gryf ze sztangi prostej - ten sam, który [GymRepository.inventory] bierze
+    // na podpis pozycji bez własnego.
+    val barKg = gear.items.firstOrNull { it.kind == Gear.BARBELL && !it.isCustom }?.barKg ?: 20.0
+    val shownInventory = Inventory(barKg, plates, unlimited = !draft.customGear || plates.isEmpty())
 
     val target = draft.copy(
         heightCm = if (height.isBlank()) null else heightVal,
         birthYear = if (birthYear.isBlank()) null else birthVal
     )
     val dirty = loaded && (
-        target != profile ||
-            barVal != inventory?.barKg ||
+        // Lista rodzajów w profilu wynika z bazy sprzętu, więc porównuje się sama baza.
+        target.copy(ownedGear = profile.ownedGear) != profile ||
+            gear != savedGear || gearBroken ||
             plates != inventory?.plates.orEmpty()
         )
     // Błędne pole też jest zmianą - ale taką, której nie da się zapisać.
-    val canSave = dirty && heightOk && birthOk && barOk
+    val canSave = dirty && heightOk && birthOk && !gearBroken
     val dirtyNow by rememberUpdatedState(dirty)
 
     LaunchedEffect(Unit) {
         Busy.track {
             val p = withContext(Dispatchers.IO) { profileRepo.get() }
             val inv = withContext(Dispatchers.IO) { gymRepo.inventory() }
-            adopt(p, inv)
+            val g = withContext(Dispatchers.IO) { gymRepo.gear() }
+            gearUsage = withContext(Dispatchers.IO) { gymRepo.gearUsage() }
+            adopt(p, inv, g)
             lastSync = withContext(Dispatchers.IO) { health.lastSyncedAt() }
             loaded = true
         }
@@ -373,10 +400,14 @@ fun ProfileScreen() {
     LaunchedEffect(Refresh.version) {
         counts = withContext(Dispatchers.IO) { sessions.historyCounts() }
         odczytajPilota()
+        // Także przy rozgrzebanym szkicu: ćwiczenie dodane w Planie ma się
+        // znaleźć w pytaniu o zamiennik.
+        gearUsage = withContext(Dispatchers.IO) { gymRepo.gearUsage() }
         if (loaded && !dirtyNow) {
             val p = withContext(Dispatchers.IO) { profileRepo.get() }
             val inv = withContext(Dispatchers.IO) { gymRepo.inventory() }
-            if (!dirtyNow) adopt(p, inv)
+            val g = withContext(Dispatchers.IO) { gymRepo.gear() }
+            if (!dirtyNow) adopt(p, inv, g)
         }
     }
 
@@ -389,8 +420,9 @@ fun ProfileScreen() {
      */
     fun save(then: () -> Unit = {}) {
         val p = target
-        val bar = barVal ?: return
         val set = plates
+        val sprzet = gear
+        val przed = savedGear
         scope.launch {
             val fresh = withContext(Dispatchers.IO) {
                 profileRepo.save(
@@ -401,14 +433,13 @@ fun ProfileScreen() {
                         trainingGoal = p.trainingGoal,
                         phase = p.phase,
                         dietRatePct = p.dietRatePct,
-                        customGear = p.customGear,
-                        ownedGear = p.ownedGear
+                        customGear = p.customGear
                     )
                 )
-                gymRepo.saveGear(bar, set)
-                profileRepo.get() to gymRepo.inventory()
+                gymRepo.saveGear(przed, sprzet, set)
+                Triple(profileRepo.get(), gymRepo.inventory(), gymRepo.gear())
             }
-            adopt(fresh.first, fresh.second)
+            adopt(fresh.first, fresh.second, fresh.third)
             // Cel w Kaloriach liczy się ze wzrostu, fazy i tempa, załadunek
             // w Treningu z talerzy - a tamte zakładki żyją w tle.
             Refresh.bump()
@@ -433,7 +464,15 @@ fun ProfileScreen() {
     // Naciskiem w otwarta zakladke wracamy do glownego widoku profilu.
     // Przed sprawdzeniem `loaded`, bo uchwyt musi zyc w kazdym skladaniu:
     // wypadniecie z drzewa i powrot odpalilyby go po raz drugi.
-    TabReselectHandler { sub = ProfileSub.NONE }
+    TabReselectHandler {
+        // Bez ekranu pozycji nie ma gdzie poprawić tego, co było źle wpisane,
+        // a Zapisz zostałby wyszarzony na zawsze. Wraca stan sprzed wejścia,
+        // nie ostatni, który przypadkiem był poprawny w połowie wpisywania.
+        if (gearBroken && sub == ProfileSub.GEAR_EDIT) gearBefore?.let { gear = gear.put(it) }
+        gearBroken = false
+        leavingGear = false
+        sub = ProfileSub.NONE
+    }
 
     // Okno pytania stoi przed wczesnymi wyjściami z funkcji. Niżej nie
     // zostałoby złożone na żadnym z podekranów - a wtedy wyjście z zakładki
@@ -450,7 +489,7 @@ fun ProfileScreen() {
                 leaving = null
                 // Szkic wraca do stanu z bazy. Zostawiony w polach
                 // wyglądałby po powrocie jak zapisany.
-                inventory?.let { adopt(profile, it) }
+                inventory?.let { adopt(profile, it, savedGear) }
                 proceed()
             }
         )
@@ -463,10 +502,13 @@ fun ProfileScreen() {
 
     // Sekcje liczą się ze szkicu, nie z bazy: po dodaniu sztangi pole gryfu
     // ma się pojawić od razu, a nie dopiero po zapisie.
-    val hasBarbell = draft.canDo(Equipment.BARBELL)
-    val hasDumbbells = draft.canDo(Equipment.DUMBBELL_PAIR) ||
-        draft.canDo(Equipment.DUMBBELL_SINGLE)
-    val usesPlates = hasBarbell || hasDumbbells
+    val shown = draft.copy(ownedGear = gear.ownedKinds)
+    val hasBarbell = shown.canDo(Equipment.BARBELL)
+    val hasDumbbells = shown.canDo(Equipment.DUMBBELL_PAIR) ||
+        shown.canDo(Equipment.DUMBBELL_SINGLE)
+    // Suwnica na krążki bierze talerze jak sztanga, z tą samą średnicą otworu.
+    val hasPlateMachine = gear.owned.any { it.load == GearLoad.PLATES && it.equipment?.isPlateLoaded == false }
+    val usesPlates = hasBarbell || hasDumbbells || hasPlateMachine
 
     // Okna talerza i czyszczenia też przed wczesnymi wyjściami - otwiera się
     // je z podekranów, które kończą funkcję własnym `return`.
@@ -475,7 +517,7 @@ fun ProfileScreen() {
         PlateDialog(
             plate = toEdit,
             // Pytanie o pasowanie na gryf ma sens tylko wtedy, gdy masz sztangę.
-            askBarbellFit = hasBarbell,
+            askBarbellFit = hasBarbell || hasPlateMachine,
             onDismiss = { editingPlate = null; addingPlate = false },
             onSave = { plate ->
                 // Do szkicu, nie do bazy - talerze idą razem z resztą profilu
@@ -550,18 +592,117 @@ fun ProfileScreen() {
             return
         }
 
-        // Wybór sprzętu na całym ekranie - pięćdziesiąt pozycji w okienku
-        // czytało się przez szparę. Wynik idzie do szkicu, jak każda zmiana
-        // w Profilu, a powrót prowadzi tam, skąd się przyszło.
+        // Katalog, własna pozycja i ciężary - całe ekrany, bo pięćdziesiąt
+        // pozycji w okienku czytało się przez szparę. Wszystko idzie do
+        // szkicu, jak każda zmiana w Profilu.
         ProfileSub.GEAR_PICK -> {
-            GearPickerScreen(
-                selected = draft.ownedGear,
-                onCancel = { sub = ProfileSub.GEAR },
-                onDone = { picked ->
-                    draft = draft.copy(ownedGear = picked)
+            GearCatalogScreen(
+                draft = gear,
+                barKg = barKg,
+                onChange = { gear = it },
+                onBack = { sub = ProfileSub.GEAR },
+                onOwn = { sub = ProfileSub.GEAR_NEW }
+            )
+            return
+        }
+
+        ProfileSub.GEAR_NEW -> {
+            if (leavingGear) {
+                UnsavedChangesDialog(
+                    canSave = false,
+                    onStay = { leavingGear = false },
+                    onSave = {},
+                    onDiscard = { leavingGear = false; gearBroken = false; sub = ProfileSub.GEAR_PICK }
+                )
+            }
+            OwnGearScreen(
+                inventory = shownInventory,
+                modifier = Modifier.padding(horizontal = 14.dp),
+                onBack = { if (gearBroken) leavingGear = true else sub = ProfileSub.GEAR_PICK },
+                onTyping = { gearBroken = it },
+                onAdd = {
+                    gear = gear.put(it.copy(owned = true))
+                    gearBroken = false
                     sub = ProfileSub.GEAR
                 }
             )
+            return
+        }
+
+        ProfileSub.GEAR_EDIT, ProfileSub.GEAR_MOVE -> {
+            val item = gear.byId(editedGear)
+            if (item == null) {
+                // Zapis nadał nowej pozycji inny numer albo szkic wrócił do stanu z bazy.
+                LaunchedEffect(Unit) { gearBroken = false; sub = ProfileSub.GEAR }
+                return
+            }
+            if (sub == ProfileSub.GEAR_MOVE) {
+                GearChoiceScreen(
+                    title = "Na co przenieść?",
+                    items = gear.choices.filter { it.id != item.id },
+                    selected = null,
+                    barKg = barKg,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    note = "Na „${item.name}” robisz: " + gear.usersOf(item.id, gearUsage).joinToString(", ") +
+                        ". Wybierz, na czym będziesz je robić. Historia zostaje bez zmian.",
+                    onBack = { sub = ProfileSub.GEAR_EDIT },
+                    onPick = { na ->
+                        gear.remove(item.id, na.id, gearUsage)?.let { gear = it }
+                        gearBroken = false
+                        sub = ProfileSub.GEAR
+                    }
+                )
+                return
+            }
+            // Wpisane coś, czego nie da się zapisać: wyjście pyta, zamiast po
+            // cichu zostawić ostatnią poprawną wersję.
+            val wyjdz = { if (gearBroken) leavingGear = true else sub = ProfileSub.GEAR }
+            if (leavingGear) {
+                UnsavedChangesDialog(
+                    canSave = false,
+                    onStay = { leavingGear = false },
+                    onSave = {},
+                    onDiscard = {
+                        gearBefore?.let { gear = gear.put(it) }
+                        leavingGear = false
+                        gearBroken = false
+                        sub = ProfileSub.GEAR
+                    }
+                )
+            }
+            GearEditorScreen(
+                item = item,
+                inventory = shownInventory,
+                onBack = wyjdz,
+                onChange = {
+                    gearBroken = it == null
+                    if (it != null) gear = gear.put(it)
+                },
+                trailing = { Button(onClick = { save() }, enabled = canSave) { Text("Zapisz") } }
+            ) {
+                if (item.isCustom) {
+                    TextButton(
+                        onClick = {
+                            if (gear.usersOf(item.id, gearUsage).isNotEmpty()) sub = ProfileSub.GEAR_MOVE
+                            else {
+                                gear.remove(item.id, null, gearUsage)?.let { gear = it }
+                                gearBroken = false
+                                sub = ProfileSub.GEAR
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Usuń", color = MaterialTheme.colorScheme.error) }
+                } else {
+                    TextButton(
+                        onClick = {
+                            gear = gear.mark(setOf(item.id), false)
+                            gearBroken = false
+                            sub = ProfileSub.GEAR
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Nie mam tego sprzętu") }
+                }
+            }
             return
         }
 
@@ -594,55 +735,52 @@ fun ProfileScreen() {
                 SettingsGroup {
                     SettingsRow(
                         title = "Dostosuj sprzęt i obciążenia",
-                        subtitle = if (draft.customGear) "Plany, jednostki i ćwiczenia dobrane do Twojego sprzętu"
-                        else "Wyłączone: dostęp do wszystkiego, ciężar dowolny",
+                        // Ciężary pozycji liczą się zawsze, więc przełącznik mówi
+                        // tylko o tym, czym naprawdę rządzi.
+                        subtitle = if (draft.customGear) "Plany i ćwiczenia dobrane do Twojego sprzętu, sztanga " +
+                            "i hantle z Twoich talerzy"
+                        else "Wyłączone: wszystkie plany i ćwiczenia, talerze bez ograniczeń",
                         icon = Icons.Filled.FitnessCenter,
                         first = true,
                         onClick = { draft = draft.copy(customGear = !draft.customGear) }
                     ) {
                         Switch(checked = draft.customGear, onCheckedChange = { draft = draft.copy(customGear = it) })
                     }
-                    if (draft.customGear) {
+                }
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    GroupLabel("Mój sprzęt", Modifier.weight(1f))
+                    TextButton(onClick = { sub = ProfileSub.GEAR_PICK }) { Text("+ Dodaj sprzęt") }
+                }
+                if (gear.owned.isEmpty()) {
+                    Text(
+                        "Nic nie dodano - przyjmuję, że masz wszystko.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 2.dp)
+                    )
+                }
+                GearGroup.entries.forEach { dzial ->
+                    val moje = gear.owned.filter { it.kind.group == dzial }
+                    if (moje.isEmpty()) return@forEach
+                    GearGroupCard(
+                        group = dzial,
+                        items = moje,
+                        open = dzial !in closedGear,
+                        onToggle = { closedGear = if (dzial in closedGear) closedGear - dzial else closedGear + dzial }
+                    ) { g ->
                         SettingsRow(
-                            title = "Sprzęt",
-                            // Podsumowanie po działach, nie lista - zmienia
-                            // się to na ekranie wyboru, tu ma tylko być
-                            // widać, co jest.
-                            subtitle = if (draft.ownedGear.isEmpty()) "Nic nie dodano - przyjmuję, że masz wszystko"
-                            else GearGroup.entries.mapNotNull { g ->
-                                draft.ownedGear.filter { it.group == g }.takeIf { it.isNotEmpty() }
-                                    ?.joinToString(", ") { it.label.lowercase() }
-                            }.joinToString(" · "),
-                            icon = Icons.AutoMirrored.Filled.List,
-                            value = draft.ownedGear.size.takeIf { it > 0 }?.toString(),
+                            title = g.name,
+                            subtitle = g.weightsLabel(barKg),
                             chevron = true,
-                            onClick = { sub = ProfileSub.GEAR_PICK }
+                            onClick = { editedGear = g.id; gearBefore = g; sub = ProfileSub.GEAR_EDIT }
                         )
                     }
                 }
+
                 if (draft.customGear && usesPlates) {
-                    GroupLabel("Obciążenia")
+                    GroupLabel("Talerze")
                     SettingsGroup {
-                        // Gryf tylko wtedy, gdy masz sztangę.
-                        if (hasBarbell) {
-                            SettingsRow(
-                                title = "Gryf",
-                                subtitle = "masa samego gryfu",
-                                icon = Icons.Filled.Remove,
-                                first = true
-                            ) {
-                                OutlinedTextField(
-                                    value = barText,
-                                    onValueChange = { barText = it },
-                                    suffix = { Text("kg") },
-                                    isError = !barOk,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.width(110.dp)
-                                )
-                            }
-                        }
                         SettingsRow(
                             title = "Talerze",
                             subtitle = if (plates.isEmpty())
@@ -650,7 +788,7 @@ fun ProfileScreen() {
                                     "tylko to, co da się złożyć."
                             else "Łączna liczba sztuk, nie na stronę",
                             icon = Icons.Filled.Album,
-                            first = !hasBarbell
+                            first = true
                         ) {
                             TextButton(onClick = { addingPlate = true }) { Text("+ Dodaj") }
                         }
@@ -658,21 +796,13 @@ fun ProfileScreen() {
                             PlateRow(
                                 plate = p,
                                 hasBarbell = hasBarbell,
+                                hasPlateMachine = hasPlateMachine,
                                 hasDumbbells = hasDumbbells,
                                 onEdit = { editingPlate = p },
                                 onDelete = { plates = plates.filterNot { it.id == p.id } }
                             )
                         }
                     }
-                } else if (draft.customGear) {
-                    // Bez sztangi i hantli nie ma czego składać z talerzy.
-                    Text(
-                        "Twój sprzęt nie wymaga składania ciężaru z talerzy - na wyciągu " +
-                            "i maszynach ustawiasz obciążenie bezpośrednio.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 10.dp, start = 2.dp)
-                    )
                 }
             }
             return
@@ -1015,9 +1145,9 @@ fun ProfileScreen() {
             SettingsRow(
                 title = "Sprzęt i obciążenia",
                 subtitle = when {
-                    !draft.customGear -> "Pełna siłownia, ciężar dowolny"
-                    draft.ownedGear.isEmpty() -> "Dostosowane - nic nie dodano"
-                    else -> plural(draft.ownedGear.size, "pozycja", "pozycje", "pozycji") +
+                    !draft.customGear -> "Dostęp do wszystkiego"
+                    gear.owned.isEmpty() -> "Dostosowane - nic nie dodano"
+                    else -> plural(gear.owned.size, "pozycja", "pozycje", "pozycji") +
                         if (usesPlates && plates.isNotEmpty())
                             " · " + plural(plates.size, "rodzaj talerzy", "rodzaje talerzy", "rodzajów talerzy")
                         else ""
@@ -1256,6 +1386,7 @@ private fun syncDate(ms: Long): String =
 private fun PlateRow(
     plate: Plate,
     hasBarbell: Boolean,
+    hasPlateMachine: Boolean,
     hasDumbbells: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -1275,7 +1406,7 @@ private fun PlateRow(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    usableFor(plate, hasBarbell, hasDumbbells),
+                    usableFor(plate, hasBarbell, hasPlateMachine, hasDumbbells),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1328,9 +1459,10 @@ private fun goalLabel(g: TrainingGoal): String = when (g) {
  * Symetryczny załadunek zużywa talerze parami, a przy DWÓCH hantlach naraz -
  * czwórkami, bo jeden krążek wchodzi na każdą stronę każdego uchwytu.
  */
-private fun usableFor(p: Plate, hasBarbell: Boolean, hasDumbbells: Boolean): String {
+private fun usableFor(p: Plate, hasBarbell: Boolean, hasPlateMachine: Boolean, hasDumbbells: Boolean): String {
     val uses = buildList {
         if (hasBarbell && p.fitsBarbell && p.count >= 2) add("sztanga")
+        if (hasPlateMachine && p.fitsBarbell && p.count >= 2) add("maszyna na talerze")
         if (hasDumbbells && p.count >= 2) add("jeden hantel")
         if (hasDumbbells && p.count >= 4) add("para hantli")
     }

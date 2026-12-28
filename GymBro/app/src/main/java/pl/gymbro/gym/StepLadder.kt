@@ -8,7 +8,7 @@ import pl.gymbro.data.stepOrDefault
  *
  * Druga połowa tego, co [PlateCalculator] robi dla sztangi i hantli. Tam
  * progi wynikają z zawartości siłowni i trzeba je wyliczyć; tutaj są równe
- * i wynikają z jednej liczby - kroku zapisanego przy ćwiczeniu. Mimo to
+ * i wynikają z jednej liczby - kroku zapisanego przy pozycji sprzętu. Mimo to
  * mieszkają w osobnym pliku, a nie w trzech miejscach [pl.gymbro.net.WatchApi],
  * gdzie leżały wcześniej: **ta sama arytmetyka w trzech kopiach rozjechała
  * się przy pierwszej zmianie reguły.** Dokładnie tak, jak rozjechałyby się

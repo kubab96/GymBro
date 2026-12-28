@@ -73,6 +73,7 @@ object Cache {
     const val PLAN_OPTIONS = "plan_options"
     const val ACTIVE_PROGRAM = "active_program"
     const val INVENTORY = "inventory"
+    const val GEAR = "gear"
     const val PROFILE = "profile"
     const val BODY_RECENT = "body_recent"
     const val BODY_TREND = "body_trend"

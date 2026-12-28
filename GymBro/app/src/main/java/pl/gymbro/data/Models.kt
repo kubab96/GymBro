@@ -55,23 +55,8 @@ data class Exercise(
     val muscleGroup: String,
     val isCustom: Boolean = false,
 
-    /**
-     * Własny krok ciężaru z formularza ćwiczenia; null = taki, jak w katalogu
-     * sprzętu. W bazie to osobna pozycja sprzętu, nie kolumna przy ćwiczeniu.
-     *
-     * Przy sztandze i hantlach krok wynika z tego, co leży na siłowni, i liczy
-     * go [pl.gymbro.gym.PlateCalculator]. Stos wyciągu i maszyna nie mają
-     * talerzy, więc ich progi zna tylko tabliczka przy maszynie - i tylko
-     * stamtąd da się je tu przepisać. Bez tego pola każdy wyciąg chodził
-     * co 2,5 kg i ciężaru 28,4 kg nie dawało się ustawić w ogóle.
-     *
-     * Przy ćwiczeniu, a nie przy pozycji planu: ta sama maszyna ma ten sam
-     * krok w każdej jednostce, w której się pojawia.
-     */
-    val stepKg: Double? = null,
-
-    /** Na czym robisz to ćwiczenie - stąd biorą się jego ciężary. */
-    val gear: GearItem = GearItem.of(equipment, stepKg)
+    /** Na czym robisz to ćwiczenie - stąd biorą się jego ciężary i krok plusa. */
+    val gear: GearItem = GearItem.of(equipment)
 )
 
 /**
@@ -525,6 +510,26 @@ data class UserProfile(
      */
     fun canDoExercise(name: String, equipment: Equipment): Boolean =
         ownedEquipment == null || (canDo(equipment) && Seed.needsMet(name, ownedGear))
+
+    /**
+     * To samo dla ćwiczenia z bazy, które mogło zostać przepięte na inny sprzęt.
+     *
+     * „Suwnica" przestawiona na własną maszynę dalej nazywa się „Suwnica", więc
+     * lista wymagań po nazwie chowałaby ją przez brak suwnicy z katalogu. Grupa
+     * wymagań, w której siedzi podmieniony sprzęt, odpada, a reszta zostaje:
+     * przysiad na własnej sztandze dalej potrzebuje stojaków.
+     */
+    fun canDo(e: Exercise): Boolean {
+        if (ownedEquipment == null) return true
+        // Własne ćwiczenie stoi na głównej pozycji rodzaju, dopóki nikt nie wskazał
+        // innej - i wtedy, jak dotąd, wystarcza dowolny sprzęt tego rodzaju.
+        val zwykle = Seed.libraryEntry(e.name)?.let { Seed.gearOf(it.first, it.second) } ?: Gear.mainOf(e.equipment)
+        if (!e.gear.isCustom && e.gear.kind == zwykle) return canDoExercise(e.name, e.equipment)
+        val mam = e.gear.owned || !e.gear.kind.selectable ||
+            // Kto ma parę hantli, ten ma i jeden.
+            (e.gear.kind == Gear.DUMBBELL_SINGLE && Gear.DUMBBELL_PAIR in ownedGear)
+        return mam && Seed.needsOf(e.name).filter { zwykle !in it }.all { grupa -> grupa.any { it in ownedGear } }
+    }
 }
 
 /**

@@ -72,7 +72,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         )
 
         /**
-         * Krok ciężaru przy ćwiczeniu - patrz [Exercise.stepKg].
+         * Krok ciężaru przy ćwiczeniu. Od wersji 35 siedzi w bazie sprzętu.
          *
          * NULL znaczy „konwencja", czyli [DEFAULT_STEP_KG], a nie „zero".
          * Dlatego kolumna jest bez NOT NULL i bez wartości domyślnej:
