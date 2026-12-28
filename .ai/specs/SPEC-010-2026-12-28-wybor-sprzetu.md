@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-010 |
 | Data | 2026-12-28 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -145,3 +145,4 @@ Na telefonie: przed instalacją kopia bazy do `GymBro/kopie/`.
 | 2026-12-28 | /runcheck | 734 testy, 0 błędów; assembleDebug OK; `check.js` 843/843 |
 | 2026-12-28 | /implement | wgrane na telefon, baza przed i po identyczna. Obejrzane bez zapisywania: lista z ciężarami, talerzyk 1,15 (35, 36,15, 37,5, 38,65), zakresy z błędem, pytanie przy wyjściu, formularz z katalogiem i powrotem. Sam zapis na telefonie niesprawdzony |
 | 2026-12-28 | /commit | recenzja: APPROVED. K2 nieodhaczone: zapis na telefonie i 36,15 na zegarku czekają na pierwsze użycie. Zostaje na później: po „Usuń" przy błędnych polach i cofnięciu Zapisz bywa wyszarzony, choć pola wyglądają dobrze; ponowne dotknięcie zakładki porzuca niedokończony własny sprzęt bez pytania |
+| 2026-12-28 | /merge | commit `46c1d1d`, push na `origin/master`; zegarek bez zmian, więc bez kodu QR |
