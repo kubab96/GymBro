@@ -78,11 +78,9 @@ import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.Session
 import pl.gymbro.data.SetEntry
-import pl.gymbro.data.roundKg
 import pl.gymbro.gym.LiveSession
-import pl.gymbro.gym.LoadMode
+import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.Loading
-import pl.gymbro.gym.PlateCalculator
 import pl.gymbro.gym.ProgressionEngine
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -604,7 +602,6 @@ private fun ExercisePage(
     onUpdateSet: (Long, Double, Int, Int?) -> Unit
 ) {
     val item = state.item
-    val mode = LoadMode.of(item.equipment, inventory)
 
     // Ta sama reguła co na zegarku (LiveSession.nextWeight): ostatnia seria,
     // a przed pierwszą - ciężar z planu. Ekran liczył dotąd z propozycji
@@ -622,7 +619,7 @@ private fun ExercisePage(
             initial = weight,
             kind = NumberKind.WEIGHT,
             unit = item.equipment.weightUnitLabel,
-            values = weightValues(mode, inventory, item.step),
+            values = GearWeights.all(item.gear, inventory),
             onDismiss = { typing = null },
             onPick = { weight = it; typing = null }
         )
@@ -693,16 +690,8 @@ private fun ExercisePage(
             BigStepper(
                 caption = "CIĘŻAR · ${item.equipment.weightUnitLabel.uppercase()}",
                 value = Loading.fmt(weight),
-                onMinus = {
-                    weight = if (mode != null) {
-                        PlateCalculator.nextDown(weight, mode, inventory)?.totalKg ?: weight
-                    } else roundKg((weight - item.step).coerceAtLeast(0.0))
-                },
-                onPlus = {
-                    weight = if (mode != null) {
-                        PlateCalculator.nextUp(weight, mode, inventory)?.totalKg ?: weight
-                    } else roundKg(weight + item.step)
-                },
+                onMinus = { weight = GearWeights.next(weight, item.gear, inventory, up = false) },
+                onPlus = { weight = GearWeights.next(weight, item.gear, inventory, up = true) },
                 // Wpisany ręką ciężar dociąga się do tego, co da się złożyć
                 // z talerzy - arkusz mówi, ile wyjdzie, zanim się zapisze.
                 onValueClick = { typing = "w" }
@@ -779,8 +768,8 @@ private fun ExercisePage(
         EditSetDialog(
             entry = s,
             exerciseName = item.exerciseName,
-            equipment = item.equipment,
-            step = item.step,
+            gear = item.gear,
+            unit = item.equipment.weightUnitLabel,
             showWeight = item.hasTargetWeight,
             inventory = inventory,
             onDismiss = { editingSet = null },

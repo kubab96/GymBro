@@ -48,6 +48,7 @@ import pl.gymbro.data.Equipment
 import pl.gymbro.data.Exercise
 import pl.gymbro.data.ExerciseRepository
 import pl.gymbro.data.ExternalSession
+import pl.gymbro.data.GearItem
 import pl.gymbro.data.GymRepository
 import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanItem
@@ -56,7 +57,6 @@ import pl.gymbro.data.ProfileRepository
 import pl.gymbro.data.SessionRepository
 import pl.gymbro.data.SessionSummary
 import pl.gymbro.data.SetEntry
-import pl.gymbro.data.stepOrDefault
 import pl.gymbro.gym.Loading
 import pl.gymbro.gym.ProgressStats
 import pl.gymbro.gym.RunAnalysis
@@ -470,8 +470,8 @@ private fun reviewModel(
         recordNote = records[block.exerciseId]?.let {
             "rekord - wcześniej najwyżej ${wholeKg(it.previousBest)} kg szac. maks."
         },
-        equipment = equipment,
-        step = stepOrDefault(exercise?.stepKg),
+        gear = exercise?.gear ?: GearItem.of(equipment),
+        unit = equipment.weightUnitLabel,
         nextWeight = last.weightKg,
         nextReps = last.reps
     )

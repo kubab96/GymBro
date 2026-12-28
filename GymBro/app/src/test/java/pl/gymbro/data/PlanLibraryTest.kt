@@ -226,12 +226,12 @@ class PlanLibraryTest {
     }
 
     /**
-     * Każde ćwiczenie na maszynie mówi, na której - a „Komplet maszyn" je
-     * zawsze zastępuje, bo kto go zaznaczył, ma pełną siłownię.
+     * Każde ćwiczenie na maszynie mówi, na której - a dawny „Komplet
+     * maszyn" dalej wystarcza, bo kto go zaznaczył, ma pełną siłownię.
      */
     @Test
     fun `cwiczenie na maszynie ma swoja maszyne i komplet ja zastepuje`() {
-        val komplet = setOf(Gear.MACHINE)
+        val komplet = dawnaLista("MACHINE")
         Seed.LIBRARY.filter { it.second == Equipment.MACHINE }.forEach { (nazwa, _, _) ->
             assertTrue("brak wymagań: $nazwa", Seed.needsOf(nazwa).isNotEmpty())
             assertTrue("komplet nie wystarcza: $nazwa", Seed.needsMet(nazwa, komplet))
@@ -252,7 +252,7 @@ class PlanLibraryTest {
     fun `komplet maszyn obejmuje lawki, stojaki i drazek`() {
         val stara = UserProfile(
             customGear = true,
-            ownedGear = setOf(Gear.BARBELL, Gear.DUMBBELL_PAIR, Gear.CABLE, Gear.MACHINE)
+            ownedGear = dawnaLista("BARBELL,DUMBBELL_PAIR,CABLE,MACHINE")
         )
         assertTrue(stara.canDoExercise("Przysiad ze sztangą", Equipment.BARBELL))
         assertTrue(stara.canDoExercise("Wyciskanie sztangi leżąc", Equipment.BARBELL))

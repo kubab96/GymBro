@@ -55,11 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.roundKg
-import pl.gymbro.gym.LoadMode
 import pl.gymbro.gym.Loading
-import pl.gymbro.gym.PlateCalculator
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -93,7 +90,7 @@ private const val LABEL_EVERY = 4
  * da się kręcić kciukiem między seriami, a plus i minus po bokach zostają
  * na pojedynczy krok.
  *
- * Skala ciężaru to tylko to, co da się złożyć z talerzy ([weightValues]) -
+ * Skala ciężaru to tylko to, co da się złożyć z talerzy ([pl.gymbro.gym.GearWeights.all]) -
  * ciężar, którego nie da się nałożyć, nie jest ciężarem.
  *
  * @param values skala; bez niej - liczby od 1 do [max] albo czas co 5 s
@@ -346,17 +343,4 @@ private fun ArcDial(scale: List<Double>, pos: Animatable<Float, *>, fmt: (Double
             cap = StrokeCap.Round
         )
     }
-}
-
-/**
- * Skala ciężaru dla pokrętła: przy talerzach wszystko, co da się złożyć,
- * a bez nich - równe kroki ćwiczenia, do 300 kg.
- */
-internal fun weightValues(mode: LoadMode?, inventory: Inventory, step: Double): List<Double> {
-    if (mode != null) {
-        val all = PlateCalculator.achievable(mode, inventory).map { it.totalKg }.filter { it <= 400.0 }
-        if (all.isNotEmpty()) return all
-    }
-    val s = if (step > 0.0) step else 2.5
-    return (0..(300.0 / s).toInt()).map { roundKg(it * s) }
 }

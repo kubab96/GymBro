@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import pl.gymbro.gym.Loading
 import pl.gymbro.gym.StaleSession
 import pl.gymbro.gym.UnitOrder
 
@@ -69,26 +70,106 @@ internal inline fun <T> Cursor.mapAll(map: (Cursor) -> T): List<T> = use { c ->
     out
 }
 
+// ---- Baza sprzętu --------------------------------------------------------
+
+/** Kolumny pozycji sprzętu do zapytania o ćwiczenie - czyta je [gearFrom]. */
+private const val GEAR_COLUMNS =
+    "g.id AS g_id, g.name AS g_name, g.kind AS g_kind, g.equipment AS g_equipment, g.load AS g_load, " +
+        "g.bar_kg AS g_bar_kg, g.ranges AS g_ranges, g.small_kg AS g_small_kg, " +
+        "g.owned AS g_owned, g.is_custom AS g_is_custom"
+
+/**
+ * Pozycja sprzętu z wiersza z [GEAR_COLUMNS]. null, gdy ćwiczenie jej nie ma
+ * albo zapisała ją nowsza wersja, której nazw ta nie zna - wtedy liczą się
+ * ustawienia na start, zamiast wywrócić cały trening.
+ */
+private fun gearFrom(c: Cursor): GearItem? {
+    val id = c.longOrNull("g_id") ?: return null
+    val kind = Gear.entries.firstOrNull { it.name == c.str("g_kind") } ?: return null
+    val load = GearLoad.entries.firstOrNull { it.name == c.str("g_load") } ?: return null
+    return GearItem(
+        id = id,
+        name = c.str("g_name"),
+        kind = kind,
+        equipment = c.strOrNull("g_equipment")?.let { Equipment.fromName(it) },
+        load = load,
+        barKg = c.dblOrNull("g_bar_kg"),
+        ranges = WeightRange.parse(c.strOrNull("g_ranges")),
+        smallKg = c.dblOrNull("g_small_kg"),
+        owned = c.bool("g_owned"),
+        isCustom = c.bool("g_is_custom")
+    )
+}
+
+/** Pozycja z katalogu dla rodzaju `Gear`. */
+private fun catalogGear(w: SQLiteDatabase, kind: Gear): GearItem? =
+    w.rawQuery("SELECT $GEAR_COLUMNS FROM gear_item g WHERE g.kind = ? AND g.is_custom = 0", arrayOf(kind.name))
+        .mapAll(::gearFrom).firstOrNull()
+
+/**
+ * Numer pozycji, na której ma stanąć ćwiczenie o tej nazwie, rodzaju i kroku.
+ *
+ * Krok inny niż w katalogu dostaje własną pozycję („Wyciąg regulowany co
+ * 5 kg"), a nie zmienia wspólnej: wyciąg dzieli kilkanaście ćwiczeń i wpis przy
+ * jednym przestawiłby ciężary w pozostałych. Dwa ćwiczenia z tym samym krokiem
+ * dzielą jedną.
+ *
+ * @param kind sprzęt, na którym ćwiczenie już stoi. Sama nazwa nie wystarcza:
+ *   „Suwnica" przemianowana na „Nogi" trafiałaby po zmianie kroku na inną maszynę.
+ */
+private fun gearIdFor(
+    w: SQLiteDatabase, name: String, equipment: Equipment, stepKg: Double?, kind: Gear? = null
+): Long? {
+    val base = catalogGear(w, kind ?: Seed.gearOf(name, equipment)) ?: return null
+    // Masa ciała z obciążeniem nie ma zakresów, a i tak chodzi co 2,5 kg.
+    val krok = if (base.load == GearLoad.NONE) DEFAULT_STEP_KG else base.singleStep
+    if (stepKg == null || equipment.isPlateLoaded || stepKg == krok) return base.id
+    val wlasna = "${base.name} co ${Loading.fmt(stepKg)} kg"
+    w.rawQuery("SELECT id FROM gear_item WHERE is_custom = 1 AND kind = ? AND name = ?", arrayOf(base.kind.name, wlasna))
+        .mapAll { it.long("id") }.firstOrNull()?.let { return it }
+    return w.insert("gear_item", null, ContentValues().apply {
+        put("name", wlasna)
+        put("kind", base.kind.name)
+        put("equipment", equipment.name)
+        put("load", GearLoad.RANGES.name)
+        put("ranges", WeightRange.join(listOf(GearItem.openRange(stepKg))))
+        put("owned", if (base.owned) 1 else 0)
+        put("is_custom", 1)
+        put("position", base.kind.ordinal)
+    }).takeIf { it > 0 }
+}
+
+private fun ContentValues.putGear(id: Long?) {
+    if (id != null) put("gear_id", id) else putNull("gear_id")
+}
+
 // ---- Ćwiczenia -----------------------------------------------------------
 
 class ExerciseRepository(context: Context) {
     private val db = Db.get(context)
 
-    private fun fromCursor(c: Cursor) = Exercise(
-        id = c.long("id"),
-        name = c.str("name"),
-        equipment = Equipment.fromName(c.str("equipment")),
-        muscleGroup = c.str("muscle_group"),
-        isCustom = c.bool("is_custom"),
-        stepKg = c.dblOrNull("weight_step")
-    )
+    private fun fromCursor(c: Cursor): Exercise {
+        val equipment = Equipment.fromName(c.str("equipment"))
+        val gear = gearFrom(c) ?: GearItem.of(equipment)
+        return Exercise(
+            id = c.long("id"),
+            name = c.str("name"),
+            equipment = equipment,
+            muscleGroup = c.str("muscle_group"),
+            isCustom = c.bool("is_custom"),
+            stepKg = gear.singleStep?.takeIf { it != GearItem.startStep(equipment) },
+            gear = gear
+        )
+    }
+
+    private val select = "SELECT e.*, $GEAR_COLUMNS FROM exercise e LEFT JOIN gear_item g ON g.id = e.gear_id"
 
     fun all(): List<Exercise> =
-        db.readableDatabase.rawQuery("SELECT * FROM exercise ORDER BY name", null)
+        db.readableDatabase.rawQuery("$select ORDER BY e.name", null)
             .mapAll(::fromCursor)
 
     fun byId(id: Long): Exercise? =
-        db.readableDatabase.rawQuery("SELECT * FROM exercise WHERE id = ?", arrayOf(id.toString()))
+        db.readableDatabase.rawQuery("$select WHERE e.id = ?", arrayOf(id.toString()))
             .mapAll(::fromCursor).firstOrNull()
 
     fun insert(e: Exercise): Long =
@@ -97,7 +178,7 @@ class ExerciseRepository(context: Context) {
             put("equipment", e.equipment.name)
             put("muscle_group", e.muscleGroup)
             put("is_custom", if (e.isCustom) 1 else 0)
-            putOrNull("weight_step", e.stepKg)
+            putGear(gearIdFor(db.writable, e.name, e.equipment, e.stepKg))
         })
 
     /**
@@ -106,14 +187,22 @@ class ExerciseRepository(context: Context) {
      * `is_custom` zostaje nietknięte celowo. Poprawienie kroku przy ćwiczeniu
      * z biblioteki nie czyni go nagle „własnym" - a to właśnie ta flaga
      * decyduje o tym, czy wstawka z [Seed] ma je kiedyś odtworzyć.
+     *
+     * Pozycja sprzętu rusza się tylko ze zmianą rodzaju albo kroku. Szukana
+     * od nowa przy każdym zapisie gubiłaby się po samej zmianie nazwy.
      */
-    fun update(e: Exercise): Int =
-        db.writable.update("exercise", ContentValues().apply {
+    fun update(e: Exercise): Int {
+        val teraz = byId(e.id)
+        val bezZmian = teraz != null && teraz.gear.id > 0 &&
+            teraz.equipment == e.equipment && teraz.stepKg == e.stepKg
+        return db.writable.update("exercise", ContentValues().apply {
             put("name", e.name)
             put("equipment", e.equipment.name)
             put("muscle_group", e.muscleGroup)
-            putOrNull("weight_step", e.stepKg)
+            val kind = teraz?.takeIf { it.gear.id > 0 && it.equipment == e.equipment }?.gear?.kind
+            if (!bezZmian) putGear(gearIdFor(db.writable, e.name, e.equipment, e.stepKg, kind))
         }, "id = ?", arrayOf(e.id.toString()))
+    }
 
     /**
      * Ćwiczenia, do których nic nie prowadzi: nie ma ich w żadnym planie
@@ -562,6 +651,7 @@ class ProgramRepository(context: Context) {
             put("equipment", equipment.name)
             put("muscle_group", muscle)
             put("is_custom", 0)
+            putGear(gearIdFor(w, name, equipment, null))
         }).takeIf { it > 0 }
     }
 }
@@ -594,9 +684,10 @@ class PlanRepository(context: Context) {
         db.readableDatabase.rawQuery(
             """
             SELECT pi.*, e.name AS ex_name, e.equipment AS ex_equipment,
-                   e.weight_step AS ex_step, e.muscle_group AS ex_muscle
+                   e.muscle_group AS ex_muscle, $GEAR_COLUMNS
             FROM plan_item pi
             JOIN exercise e ON e.id = pi.exercise_id
+            LEFT JOIN gear_item g ON g.id = e.gear_id
             WHERE pi.plan_id = ?
             ORDER BY pi.position
             """.trimIndent(),
@@ -618,7 +709,7 @@ class PlanRepository(context: Context) {
         muscleGroup = c.str("ex_muscle"),
         goal = runCatching { TrainingGoal.valueOf(c.str("goal")) }.getOrNull(),
         progress = ProgressMode.fromCode(c.int("no_progress")),
-        stepKg = c.dblOrNull("ex_step"),
+        gear = gearFrom(c) ?: GearItem.of(Equipment.fromName(c.str("ex_equipment"))),
         advice = c.strOrNull("adv_kind")?.let { kind ->
             StoredAdvice(
                 kind = kind,
@@ -755,8 +846,9 @@ class PlanRepository(context: Context) {
         db.readableDatabase.rawQuery(
             """
             SELECT pi.*, e.name AS ex_name, e.equipment AS ex_equipment,
-                   e.weight_step AS ex_step, e.muscle_group AS ex_muscle
+                   e.muscle_group AS ex_muscle, $GEAR_COLUMNS
             FROM plan_item pi JOIN exercise e ON e.id = pi.exercise_id
+            LEFT JOIN gear_item g ON g.id = e.gear_id
             WHERE pi.adv_kind IS NOT NULL
             ORDER BY pi.plan_id, pi.position
             """.trimIndent(),
@@ -1880,10 +1972,7 @@ class ProfileRepository(context: Context) {
                     phase = runCatching {
                         Phase.valueOf(it.str("phase"))
                     }.getOrDefault(Phase.MAINTAIN),
-                    // Pusty wpis i brak wpisu znaczą to samo: brak ograniczeń.
-                    // Gdyby zapisać pustą listę, użytkownik straciłby wszystkie
-                    // ćwiczenia zamiast zobaczyć wszystkie.
-                    ownedGear = Gear.parse(it.strOrNull("owned_equipment")),
+                    ownedGear = ownedGear(),
                     // Kolumna nazywa się po dawnemu - patrz UserProfile.customGear.
                     customGear = it.intOrNull("limited_weights") == 1,
                     dietRatePct = it.dblOrNull("diet_rate_pct"),
@@ -1892,8 +1981,35 @@ class ProfileRepository(context: Context) {
             }
             .firstOrNull() ?: UserProfile()
 
+    /** Rodzaje sprzętu ze znacznikiem „mam" w bazie sprzętu. Nic - bez ograniczeń. */
+    private fun ownedGear(): Set<Gear> =
+        db.readableDatabase.rawQuery("SELECT DISTINCT kind FROM gear_item WHERE owned = 1", null)
+            .mapAll { it.str("kind") }
+            .mapNotNullTo(mutableSetOf()) { k -> Gear.entries.firstOrNull { it.name == k && it.selectable } }
+
+    /** Profil i „mam" przy sprzęcie razem, bo to jeden przycisk Zapisz. */
     fun save(p: UserProfile) {
-        db.writable.update(
+        val w = db.writable
+        w.beginTransaction()
+        try {
+            // Tylko rodzaje, które się zmieniły: rodzaj ma czasem kilka pozycji
+            // i zapis bez zmian zaznaczałby wszystkie, gdy masz jedną.
+            val teraz = ownedGear()
+            ((teraz - p.ownedGear) + (p.ownedGear - teraz)).forEach { g ->
+                w.update(
+                    "gear_item", ContentValues().apply { put("owned", if (g in p.ownedGear) 1 else 0) },
+                    "kind = ?", arrayOf(g.name)
+                )
+            }
+            saveProfile(w, p)
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+    }
+
+    private fun saveProfile(w: SQLiteDatabase, p: UserProfile) {
+        w.update(
             "user_profile",
             ContentValues().apply {
                 putOrNull("height_cm", p.heightCm)
@@ -1901,8 +2017,6 @@ class ProfileRepository(context: Context) {
                 if (p.birthYear != null) put("birth_year", p.birthYear) else putNull("birth_year")
                 put("training_goal", p.trainingGoal.name)
                 put("phase", p.phase.name)
-                val owned = Gear.join(p.ownedGear)
-                if (owned == null) putNull("owned_equipment") else put("owned_equipment", owned)
                 put("limited_weights", if (p.customGear) 1 else 0)
                 putOrNull("diet_rate_pct", p.dietRatePct)
                 if (p.tdeeResetDay != null) put("tdee_reset_day", p.tdeeResetDay)
@@ -1921,7 +2035,10 @@ class GymRepository(context: Context) {
 
     fun inventory(): Inventory {
         val bar = db.readableDatabase
-            .rawQuery("SELECT bar_kg FROM gym_profile WHERE id = 1", null)
+            .rawQuery(
+                "SELECT bar_kg FROM gear_item WHERE kind = ? AND is_custom = 0 AND bar_kg IS NOT NULL",
+                arrayOf(Gear.BARBELL.name)
+            )
             .mapAll { it.dbl("bar_kg") }
             .firstOrNull() ?: 20.0
 
@@ -1965,9 +2082,10 @@ class GymRepository(context: Context) {
         val w = db.writable
         w.beginTransaction()
         try {
+            // Profil ma jedno pole na gryf, więc obowiązuje każdą sztangę.
             w.update(
-                "gym_profile", ContentValues().apply { put("bar_kg", barKg) },
-                "id = ?", arrayOf("1")
+                "gear_item", ContentValues().apply { put("bar_kg", barKg) },
+                "equipment = ?", arrayOf(Equipment.BARBELL.name)
             )
             val zostaja = plates.filter { it.id > 0 }.map { it.id }.toSet()
             w.rawQuery("SELECT id FROM plate", null).mapAll { it.long("id") }

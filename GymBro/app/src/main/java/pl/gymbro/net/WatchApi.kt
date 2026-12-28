@@ -3,6 +3,7 @@ package pl.gymbro.net
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import pl.gymbro.data.DEFAULT_STEP_KG
 import pl.gymbro.data.GymRepository
 import pl.gymbro.data.roundKg
 import pl.gymbro.data.PlanRepository
@@ -13,11 +14,9 @@ import pl.gymbro.data.ProgramRepository
 import pl.gymbro.data.SessionRepository
 import pl.gymbro.data.SetEntry
 import pl.gymbro.gym.LiveSession
-import pl.gymbro.gym.LoadMode
+import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.ProgressionReview
-import pl.gymbro.gym.PlateCalculator
 import pl.gymbro.gym.StaleSession
-import pl.gymbro.gym.StepLadder
 import pl.gymbro.gym.UnitOrder
 
 /**
@@ -26,7 +25,7 @@ import pl.gymbro.gym.UnitOrder
  * Zegarek jest cienkim klientem i nic nie liczy. Nie zna talerzy, progresji ani
  * tego, które ćwiczenie jest następne - pyta o to telefon. Dzięki temu ciężar
  * proponowany na zegarku jest dokładnie ten sam, co na ekranie, bo liczy go ten
- * sam kod ([[LiveSession]] i [PlateCalculator]). Gdyby zegarek liczył sam,
+ * sam kod ([[LiveSession]] i [GearWeights]). Gdyby zegarek liczył sam,
  * rozjechałoby się to przy pierwszej zmianie w progresji.
  *
  * Każda odpowiedź po zmianie zawiera pełny stan, więc zegarek nigdy nie musi
@@ -560,8 +559,7 @@ class WatchApi(context: Context) {
     ): Double {
         val st = states.firstOrNull { it.item.exerciseId == exerciseId } ?: return requested
         if (!st.item.hasTargetWeight) return 0.0
-        val mode = LoadMode.of(st.item.equipment, gymRepo.inventory()) ?: return requested
-        return PlateCalculator.nearest(requested, mode, gymRepo.inventory())?.totalKg ?: requested
+        return GearWeights.nearest(requested, st.item.gear, gymRepo.inventory())
     }
 
     // ---- Odczyt -----------------------------------------------------------
@@ -609,12 +607,11 @@ class WatchApi(context: Context) {
             // naciśnięciu plusa - tamta droga przez Bluetooth była widocznie
             // wolna. Przy zapisie i tak przycinamy do wartości osiągalnej,
             // więc drobne rozjechanie się po kilku krokach nic nie psuje.
-            val mode = LoadMode.of(st.item.equipment, inventory)
-            val step = if (st.item.hasTargetWeight && mode != null) {
-                val up = PlateCalculator.nextUp(st.nextWeight, mode, inventory)?.totalKg
-                if (up != null && up > st.nextWeight) up - st.nextWeight else st.item.step
-            } else st.item.step
-            val ladder = ladder(st, mode, inventory)
+            val up = GearWeights.next(st.nextWeight, st.item.gear, inventory, up = true)
+            val step = (up - st.nextWeight).takeIf { st.item.hasTargetWeight && it > 0.0 } ?: DEFAULT_STEP_KG
+            val ladder = if (st.item.hasTargetWeight) {
+                GearWeights.window(st.nextWeight, st.item.gear, inventory, LADDER_SPAN)
+            } else GearWeights.Window(emptyList(), atMin = true, atMax = true)
 
             exercises.put(
                 JSONObject()
@@ -630,7 +627,7 @@ class WatchApi(context: Context) {
                     .put("repsFrom", st.item.repsFrom)
                     .put("repsTo", st.item.repsTo)
                     .put("step", round(step))
-                    .put("ladder", ladder.values)
+                    .put("ladder", JSONArray(ladder.values.map { round(it) }))
                     .put("entries", entries(st))
                     .put("atMin", ladder.atMin)
                     .put("atMax", ladder.atMax)
@@ -880,70 +877,6 @@ class WatchApi(context: Context) {
         }
         return out
     }
-
-    /**
-     * Drabinka osiągalnych ciężarów wokół propozycji, wraz z informacją,
-     * czy jej końce są prawdziwymi granicami sprzętu.
-     *
-     * Te dwa bity są tu najważniejsze. Bez nich zegarek nie umiał odróżnić
-     * "dalej nie ma czego założyć" od "skończyła mi się lista" - i zatrzymywał
-     * się w przypadkowym miejscu, zwykle kilkanaście kilogramów pod ciężarem
-     * roboczym. Serie rozgrzewkowe od pustego gryfu były przez to nie do
-     * ustawienia.
-     *
-     * Lista jest krótka, bo leci w każdej odpowiedzi; dalekie zejście zdarza
-     * się rzadko i wtedy zegarek dochodzi tam krokiem z brzegu, a przy zapisie
-     * telefon i tak przycina wynik do tego, co da się złożyć.
-     *
-     * Lista zawiera wszystkie osiągalne progi. Przycinanie jej do wygodnych
-     * należy do propozycji progresji, nie do wybierania ciężaru.
-     */
-    private fun ladder(
-        st: LiveSession.ExerciseState,
-        mode: LoadMode?,
-        inventory: pl.gymbro.data.Inventory
-    ): Rungs {
-        val out = JSONArray()
-        if (!st.item.hasTargetWeight) return Rungs(out, atMin = true, atMax = true)
-
-        val from = st.nextWeight
-        if (mode == null) {
-            // Sprzęt nieładowany talerzami - równe progi są tu prawdą, a ich
-            // odstęp bierze się z ćwiczenia, bo stos wyciągu zna tylko ten,
-            // kto przy nim stał. Dołu pilnuje zero, góry nie zna nikt,
-            // więc oba końce są miękkie.
-            StepLadder.rungs(from, st.item.stepKg, LADDER_SPAN).forEach { out.put(it) }
-            return Rungs(out, atMin = false, atMax = false)
-        }
-
-        // Wszystkie progi, jakie da sie zlozyc z posiadanych talerzy.
-        //
-        // Celowo wszystkie, nie tylko te wygodne: to jest lista do ustawiania
-        // ciezaru i musi dac sie na niej ustawic wszystko, co da sie nalozyc.
-        // Ograniczona do wygodnych nie pozwalala zejsc z 81,4 na rowne 80,
-        // bo z tamtego kompletu talerzy to az cztery ruchy. Wygodne progi
-        // sluza do PROPONOWANIA progresji, nie do wybierania ciezaru.
-        val wszystkie = PlateCalculator.achievable(mode, inventory)
-        if (wszystkie.isEmpty()) return Rungs(out, atMin = true, atMax = true)
-
-        val srodek = wszystkie.indexOfFirst { it.totalKg >= from - 0.01 }
-            .let { if (it < 0) wszystkie.lastIndex else it }
-        val okno = wszystkie.subList(
-            (srodek - LADDER_SPAN).coerceAtLeast(0),
-            (srodek + LADDER_SPAN + 1).coerceAtMost(wszystkie.size)
-        )
-
-        // Konce drabinki sa twarde tylko wtedy, gdy nie ma juz czego zalozyc
-        // ani czego zdjac. Jesli dalsze progi istnieja, tylko nie zmiescily
-        // sie w okienku, koniec jest miekki i zegarek dochodzi tam krokiem.
-        val atMax = wszystkie.none { it.totalKg > okno.last().totalKg + 0.01 }
-        val atMin = wszystkie.none { it.totalKg < okno.first().totalKg - 0.01 }
-
-        okno.forEach { out.put(round(it.totalKg)) }
-        return Rungs(out, atMin = atMin, atMax = atMax)
-    }
-
-    private data class Rungs(val values: JSONArray, val atMin: Boolean, val atMax: Boolean)
 
     /**
      * Obcięcie ogonów z arytmetyki zmiennoprzecinkowej.

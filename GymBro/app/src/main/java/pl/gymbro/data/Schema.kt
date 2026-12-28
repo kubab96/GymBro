@@ -48,8 +48,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
          * 32 - treningi z zegarka usuniete z historii (hidden_session)
          * 33 - ulubione produkty i dania (food_favorite)
          * 34 - kolejnosc treningow w planie, z powtorkami (program_slot)
+         * 35 - baza sprzetu (gear_item) i sprzet przypisany do cwiczenia
          */
-        const val VERSION = 34
+        const val VERSION = 35
 
         /**
          * Stan aplikacji - pary klucz-wartosc, ktore nie naleza do zadnej
@@ -279,6 +280,34 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
                     LIMIT 1
                 ), 0)
             """.trimIndent()
+        )
+
+        /**
+         * Baza sprzetu: jedna pozycja na sztange, wyciag i kazda maszyne,
+         * z ciezarami, ktore da sie na niej ustawic - patrz [GearItem].
+         *
+         * Zastepuje `user_profile.owned_equipment`, `gym_profile.bar_kg`
+         * i `exercise.weight_step`. Tamte kolumny zostaja, ale nikt ich juz
+         * nie czyta. Wiersze wstawia [GearCatalog].
+         */
+        private val V35_STATEMENTS = listOf(
+            """
+            CREATE TABLE gear_item (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                name      TEXT NOT NULL,
+                kind      TEXT NOT NULL,
+                equipment TEXT,
+                load      TEXT NOT NULL,
+                bar_kg    REAL,
+                ranges    TEXT,
+                small_kg  REAL,
+                owned     INTEGER NOT NULL DEFAULT 0,
+                is_custom INTEGER NOT NULL DEFAULT 0,
+                position  INTEGER NOT NULL
+            )
+            """.trimIndent(),
+            "ALTER TABLE exercise ADD COLUMN gear_id INTEGER REFERENCES gear_item(id)",
+            "CREATE INDEX idx_exercise_gear ON exercise(gear_id)"
         )
 
         /**
@@ -858,6 +887,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         V32_STATEMENTS.forEach { db.execSQL(it) }
         V33_STATEMENTS.forEach { db.execSQL(it) }
         V34_STATEMENTS.forEach { db.execSQL(it) }
+        V35_STATEMENTS.forEach { db.execSQL(it) }
 
         Seed.populate(db)
         FoodSeed.populate(db)
@@ -1057,6 +1087,13 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
 
         if (oldVersion < 34) {
             V34_STATEMENTS.forEach { db.execSQL(it) }
+        }
+
+        // Caly katalog od razu, "mam" i gryf z dotychczasowych ustawien,
+        // a kazde cwiczenie z pozycja, na ktorej sie je robi.
+        if (oldVersion < 35) {
+            V35_STATEMENTS.forEach { db.execSQL(it) }
+            GearCatalog.populate(db)
         }
     }
 }

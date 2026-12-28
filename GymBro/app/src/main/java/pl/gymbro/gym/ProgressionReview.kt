@@ -71,6 +71,7 @@ object ProgressionReview {
                 item = item,
                 history = history,
                 ladder = ladderFor(item, inventory),
+                inventory = inventory,
                 goal = item.goal ?: profile.trainingGoal,
                 phase = profile.phase,
                 rirUseless = useless,
@@ -95,27 +96,9 @@ object ProgressionReview {
     private fun ladderFor(
         item: pl.gymbro.data.PlanItem,
         inventory: Inventory
-    ): List<Double> {
-        if (!item.hasTargetWeight) return emptyList()
-        // Wyciąg, maszyna albo hantle bez ograniczeń: te same równe progi,
-        // po których chodzi zegarek (krok z ćwiczenia, domyślnie 2,5 kg).
-        // Pusta lista znaczyła dotąd „ciężar płynny" i doradca proponował
-        // 36 kg na stosie co 2,5 - liczbę, której nie da się ustawić.
-        // Siatka od ciężaru z planu, bo od niego zaczyna zegarek; zasięg
-        // szeroki, bo trening bywa daleko od planu (25 kg przy planie 20).
-        val mode = LoadMode.of(item.equipment, inventory)
-            ?: return StepLadder.rungs(item.targetKg, item.stepKg, STEP_SPAN)
-        val wygodne = PlateCalculator.handyLadder(item.targetKg, mode, inventory)
-            .map { it.totalKg }
-        // Wygodne progi to te, które osiąga się najwyżej dwoma ruchami. Gdy
-        // w górę żadnego takiego nie ma, a cięższy układ z talerzy istnieje,
-        // dokładamy ten najbliższy - inaczej doradca uznawał talerze za
-        // wyczerpane i przechodził na powtórzenia, choć ciężar dało się dołożyć.
-        if (wygodne.any { it > item.targetKg + 0.01 }) return wygodne
-        val wyzej = PlateCalculator.nextUp(item.targetKg, mode, inventory)?.totalKg
-            ?: return wygodne
-        return (wygodne + wyzej).sorted()
-    }
+    ): List<Double> =
+        if (item.hasTargetWeight) GearWeights.handy(item.targetKg, item.gear, inventory, STEP_SPAN)
+        else emptyList()
 
     /**
      * Ile wcześniejszych sesji bierzemy pod uwagę przy liczeniu zastoju.

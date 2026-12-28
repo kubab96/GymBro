@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import pl.gymbro.data.DEFAULT_STEP_KG
+import pl.gymbro.data.GearItem
 import pl.gymbro.data.Equipment
 import pl.gymbro.data.Exercise
 import pl.gymbro.data.ExerciseRepository
@@ -369,14 +369,14 @@ internal fun ExerciseFormScreen(
                 OutlinedTextField(
                     value = step,
                     onValueChange = { step = it },
-                    placeholder = { Text(Loading.fmt(DEFAULT_STEP_KG)) },
+                    placeholder = { Text(Loading.fmt(GearItem.startStep(equipment))) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
                     "O tyle zmieniają ciężar plus i minus - tu i na zegarku. Przepisz z tabliczki " +
-                        "przy maszynie. Puste pole to ${Loading.fmt(DEFAULT_STEP_KG)} kg.",
+                        "przy maszynie. Puste pole to ${Loading.fmt(GearItem.startStep(equipment))} kg.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

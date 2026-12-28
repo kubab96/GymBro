@@ -66,7 +66,7 @@ internal fun GearPickerScreen(
 
     val words = remember(query) { TextSearch.words(query) }
     val visible = Gear.entries.filter {
-        TextSearch.matches(words, TextSearch.fold(it.label + " " + it.group.label))
+        it.selectable && TextSearch.matches(words, TextSearch.fold(it.label + " " + it.group.label))
     }
 
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 14.dp)) {

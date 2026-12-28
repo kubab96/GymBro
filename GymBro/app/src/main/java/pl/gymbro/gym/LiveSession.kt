@@ -86,7 +86,7 @@ object LiveSession {
                 lastTime = history.firstOrNull()?.filter { !it.isWarmup }.orEmpty(),
                 bestWeight = bestByExercise[item.exerciseId],
                 suggestion = ProgressionEngine.suggest(
-                    equipment = item.equipment,
+                    gear = item.gear,
                     targetKg = item.targetKg,
                     repsFrom = item.repsFrom,
                     repsTo = item.repsTo,

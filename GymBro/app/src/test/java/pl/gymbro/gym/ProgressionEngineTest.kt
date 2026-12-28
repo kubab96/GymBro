@@ -5,10 +5,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pl.gymbro.data.Equipment
+import pl.gymbro.data.GearItem
 import pl.gymbro.data.Inventory
 import pl.gymbro.data.Plate
 import pl.gymbro.data.ProgressMode
 import pl.gymbro.data.SetEntry
+import pl.gymbro.data.WeightRange
 
 /**
  * Testy silnika progresji.
@@ -44,7 +46,7 @@ class ProgressionEngineTest {
         target: Double = 60.0,
         progress: ProgressMode = ProgressMode.ALL
     ) = ProgressionEngine.suggest(
-        equipment = equipment,
+        gear = GearItem.of(equipment),
         targetKg = target,
         repsFrom = 8,
         repsTo = 12,
@@ -145,7 +147,7 @@ class ProgressionEngineTest {
         // Majac tylko dziesiatki, najmniejszy mozliwy skok to 20 kg. Po 3 x 28
         // na 40 kg wychodzi z rownowaznosci osiem powtorzen na 60 - w zakresie.
         val s = ProgressionEngine.suggest(
-            Equipment.BARBELL, 0.0, 8, 12,
+            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
             listOf(sets(40.0, 28, 28, 28)), rzadkie
         )
         assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
@@ -161,7 +163,7 @@ class ProgressionEngineTest {
             plates = listOf(Plate(kg = 10.0, count = 4))
         )
         val s = ProgressionEngine.suggest(
-            Equipment.BARBELL, 0.0, 8, 12,
+            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
             listOf(sets(40.0, 12, 12, 12)), rzadkie
         )
         assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
@@ -178,7 +180,7 @@ class ProgressionEngineTest {
             plates = listOf(Plate(kg = 12.5, count = 2), Plate(kg = 15.0, count = 2))
         )
         val s = ProgressionEngine.suggest(
-            Equipment.BARBELL, 0.0, 8, 12,
+            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
             listOf(sets(45.0, 12, 12, 12)), rzadkie
         )
         assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
@@ -270,7 +272,7 @@ class ProgressionEngineTest {
         // Przy ubogim zestawie najblizszy prog do 90% moglby wypasc wyzej.
         val rzadkie = Inventory(barKg = 20.0, plates = listOf(Plate(kg = 10.0, count = 4)))
         val s = ProgressionEngine.suggest(
-            Equipment.BARBELL, 60.0, 8, 12,
+            GearItem.of(Equipment.BARBELL), 60.0, 8, 12,
             List(4) { sets(60.0, 10, 10, 9) }, rzadkie
         )
         assertTrue("deload nie moze zwiekszyc obciazenia", s.weightKg < 60.0)
@@ -304,6 +306,27 @@ class ProgressionEngineTest {
         val s = suggest(listOf(sets(35.0, 12, 12, 12)), equipment = Equipment.CABLE, target = 0.0)
         assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
         assertEquals(37.5, s.weightKg, 0.001)
+    }
+
+    @Test
+    fun `wyciag z talerzykiem podbija sie o talerzyk`() {
+        val s = ProgressionEngine.suggest(
+            GearItem.of(Equipment.CABLE).copy(smallKg = 1.15), 0.0, 8, 12,
+            listOf(sets(35.0, 12, 12, 12)), inv
+        )
+        assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
+        assertEquals(36.15, s.weightKg, 0.001)
+    }
+
+    @Test
+    fun `koniec stosu zostawia ciezar i doklada powtorzen`() {
+        val s = ProgressionEngine.suggest(
+            GearItem.of(Equipment.CABLE).copy(ranges = listOf(WeightRange(5.0, 40.0, 5.0))), 0.0, 8, 12,
+            listOf(sets(40.0, 12, 12, 12)), inv
+        )
+        assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
+        assertEquals(40.0, s.weightKg, 0.001)
+        assertEquals(13, s.reps)
     }
 
     @Test
@@ -427,7 +450,7 @@ class ProgressionEngineTest {
         val maly = Inventory(barKg = 20.0, plates = listOf(Plate(kg = 1.25, count = 2)))
         // Maksimum to 22,5 kg - nie ma dokad podbic.
         val s = ProgressionEngine.suggest(
-            Equipment.BARBELL, 0.0, 8, 12,
+            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
             listOf(sets(22.5, 12, 12, 12)), maly
         )
         assertEquals(ProgressionEngine.Reason.HOLD, s.reason)

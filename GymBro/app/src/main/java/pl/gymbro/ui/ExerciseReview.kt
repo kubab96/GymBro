@@ -35,7 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import pl.gymbro.data.Equipment
+import pl.gymbro.data.GearItem
 import pl.gymbro.data.Inventory
 import pl.gymbro.data.SetEntry
 import pl.gymbro.gym.Loading
@@ -74,8 +74,8 @@ internal fun ColumnScope.ExerciseReview(
             beforeAt = null,
             withWeight = item.hasTargetWeight,
             recordNote = if (isRecord(state)) "rekord - najcięższa seria w historii tego ćwiczenia" else null,
-            equipment = item.equipment,
-            step = item.step,
+            gear = item.gear,
+            unit = item.equipment.weightUnitLabel,
             nextWeight = state.nextWeight,
             nextReps = state.nextReps
         ),
@@ -104,8 +104,8 @@ internal class ReviewModel(
     val beforeAt: Long?,
     val withWeight: Boolean,
     val recordNote: String?,
-    val equipment: Equipment,
-    val step: Double,
+    val gear: GearItem,
+    val unit: String,
     val nextWeight: Double,
     val nextReps: Int
 )
@@ -287,8 +287,8 @@ internal fun ColumnScope.ExerciseReview(
         EditSetDialog(
             entry = s,
             exerciseName = model.name,
-            equipment = model.equipment,
-            step = model.step,
+            gear = model.gear,
+            unit = model.unit,
             showWeight = withWeight,
             inventory = inventory,
             onDismiss = { editingSet = null },

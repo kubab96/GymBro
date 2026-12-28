@@ -56,7 +56,8 @@ data class Exercise(
     val isCustom: Boolean = false,
 
     /**
-     * Krok ciężaru przy sprzęcie bez talerzy. null = [DEFAULT_STEP_KG].
+     * Własny krok ciężaru z formularza ćwiczenia; null = taki, jak w katalogu
+     * sprzętu. W bazie to osobna pozycja sprzętu, nie kolumna przy ćwiczeniu.
      *
      * Przy sztandze i hantlach krok wynika z tego, co leży na siłowni, i liczy
      * go [pl.gymbro.gym.PlateCalculator]. Stos wyciągu i maszyna nie mają
@@ -67,7 +68,10 @@ data class Exercise(
      * Przy ćwiczeniu, a nie przy pozycji planu: ta sama maszyna ma ten sam
      * krok w każdej jednostce, w której się pojawia.
      */
-    val stepKg: Double? = null
+    val stepKg: Double? = null,
+
+    /** Na czym robisz to ćwiczenie - stąd biorą się jego ciężary. */
+    val gear: GearItem = GearItem.of(equipment, stepKg)
 )
 
 /**
@@ -168,8 +172,8 @@ data class PlanItem(
     /** Co w tym ćwiczeniu wolno aplikacji podnosić - patrz [ProgressMode]. */
     val progress: ProgressMode = ProgressMode.ALL,
 
-    /** Krok ciężaru z ćwiczenia - denormalizowany, patrz [Exercise.stepKg]. */
-    val stepKg: Double? = null,
+    /** Pozycja z bazy sprzętu, na której robisz to ćwiczenie - patrz [Exercise.gear]. */
+    val gear: GearItem = GearItem.of(equipment),
 
     /** Czekajaca propozycja zmiany. null = nie ma zadnej. */
     val advice: StoredAdvice? = null
@@ -183,9 +187,6 @@ data class PlanItem(
     val hasTargetWeight: Boolean get() = targetKg > 0.0
     val hasRepRange: Boolean get() = repsFrom > 0 && repsTo > 0
     val hasRest: Boolean get() = restSec > 0
-
-    /** Krok ciężaru do plusa i minusa, gdy talerze nie rozstrzygają. */
-    val step: Double get() = stepOrDefault(stepKg)
 
     /**
      * Cel powtórzeń w serii - jedyna liczba, którą widać.

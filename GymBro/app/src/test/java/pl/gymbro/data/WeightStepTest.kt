@@ -3,9 +3,10 @@ package pl.gymbro.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import pl.gymbro.gym.GearWeights
 
 /**
- * Krok ciężaru przy sprzęcie bez talerzy - [stepOrDefault] i [PlanItem.step].
+ * Krok ciężaru przy sprzęcie bez talerzy - [stepOrDefault] i [GearItem.of].
  *
  * Zgłoszone po treningu 02.11: prostowania na wyciągu górnym nie dało się
  * ustawić na 28,4 kg. Stos tamtej maszyny jest w funtach, czyli ma progi co
@@ -25,13 +26,13 @@ class WeightStepTest {
         repsTo = 12,
         restSec = 120,
         equipment = Equipment.CABLE,
-        stepKg = stepKg
+        gear = GearItem.of(Equipment.CABLE, stepKg)
     )
 
     @Test
     fun `brak kroku schodzi na konwencje`() {
         assertEquals(DEFAULT_STEP_KG, stepOrDefault(null), 0.0001)
-        assertEquals(DEFAULT_STEP_KG, item(null).step, 0.0001)
+        assertEquals(DEFAULT_STEP_KG, item(null).gear.singleStep!!, 0.0001)
     }
 
     /**
@@ -44,25 +45,27 @@ class WeightStepTest {
     fun `krok bez sensu nie unieruchamia przyciskow`() {
         assertEquals(DEFAULT_STEP_KG, stepOrDefault(0.0), 0.0001)
         assertEquals(DEFAULT_STEP_KG, stepOrDefault(-5.0), 0.0001)
+        assertEquals(DEFAULT_STEP_KG, item(0.0).gear.singleStep!!, 0.0001)
     }
 
     @Test
     fun `wlasny krok wygrywa z konwencja`() {
-        assertEquals(5.67, item(5.67).step, 0.0001)
+        assertEquals(5.67, item(5.67).gear.singleStep!!, 0.0001)
     }
 
     /**
      * To jest ten trening: 28,4 kg i stos w funtach.
      *
      * Plus ma trafić w kolejny prawdziwy próg maszyny, a nie w okrągłą liczbę
-     * obok niego. Minus tak samo, i dół pilnuje zera - stos nie schodzi poniżej.
+     * obok niego. Minus tak samo, a na najlżejszej płycie stoi.
      */
     @Test
     fun `stos w funtach chodzi po swoich progach`() {
-        val krok = item(5.67).step
-        assertEquals(34.07, roundKg(28.4 + krok), 0.0001)
-        assertEquals(22.73, roundKg(28.4 - krok), 0.0001)
-        assertEquals(0.0, roundKg((2.0 - krok).coerceAtLeast(0.0)), 0.0001)
+        val gear = item(5.67).gear
+        val inv = Inventory(20.0, emptyList())
+        assertEquals(34.07, GearWeights.next(28.4, gear, inv, up = true), 0.0001)
+        assertEquals(22.73, GearWeights.next(28.4, gear, inv, up = false), 0.0001)
+        assertEquals(5.67, GearWeights.next(5.67, gear, inv, up = false), 0.0001)
     }
 
     /**

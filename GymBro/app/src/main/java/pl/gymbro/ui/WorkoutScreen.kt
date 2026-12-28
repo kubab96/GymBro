@@ -91,11 +91,9 @@ import pl.gymbro.data.Session
 import pl.gymbro.data.SessionRepository
 import pl.gymbro.data.SetEntry
 import pl.gymbro.data.roundKg
-import pl.gymbro.gym.LoadMode
 import pl.gymbro.net.WatchLinkService
 import pl.gymbro.gym.LiveSession
 import pl.gymbro.gym.Loading
-import pl.gymbro.gym.PlateCalculator
 import pl.gymbro.gym.ProgressionEngine
 import pl.gymbro.track.PhoneTracker
 import pl.gymbro.gym.PhoneActivity

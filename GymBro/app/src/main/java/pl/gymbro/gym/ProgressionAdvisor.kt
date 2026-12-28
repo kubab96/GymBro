@@ -1,6 +1,8 @@
 package pl.gymbro.gym
 
 import pl.gymbro.data.Phase
+import pl.gymbro.data.GearLoad
+import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.ProgressMode
 import pl.gymbro.data.roundKg
@@ -75,6 +77,7 @@ object ProgressionAdvisor {
     /**
      * @param history sesje z tym ćwiczeniem, od najnowszej, wraz z bieżącą.
      * @param ladder osiągalne ciężary, rosnąco. Pusta = ciężar dowolny.
+     * @param inventory talerze - z nich i ze sprzętu pozycji liczy się zejście.
      * @param rirUseless zapas bez zmienności nic nie niesie - patrz [rirIsUseless].
      * @param weightFlat masa ciała wiarygodnie stoi albo spada - patrz
      *   [ProgressionReview]. false także wtedy, gdy nikt się nie waży: brak
@@ -84,6 +87,7 @@ object ProgressionAdvisor {
         item: PlanItem,
         history: List<Outing>,
         ladder: List<Double>,
+        inventory: Inventory,
         goal: TrainingGoal,
         phase: Phase,
         rirUseless: Boolean = false,
@@ -135,7 +139,7 @@ object ProgressionAdvisor {
         // powtórzeń na następny raz. Nigdy cisza: milczenie przez kilka
         // treningów wyglądało jak zepsuta progresja.
         if (!atTop && !plenty) {
-            return stallAdvice(item, history, now, phase, goal, rirUseless, weightFlat)
+            return stallAdvice(item, history, now, inventory, phase, goal, rirUseless, weightFlat)
                 ?: catchUp(item, now)
                 ?: repsAdvice(item, now, previous)
         }
@@ -165,11 +169,15 @@ object ProgressionAdvisor {
         }
 
         if (exhausted) {
+            // Kończyć się mogą talerze albo stos - o talerzach przy wyciągu
+            // nikt by nie zrozumiał, o co chodzi.
+            val koniec = if (item.gear.load == GearLoad.PLATES) "Cięższego ciężaru nie złożysz z twoich talerzy"
+            else "To najcięższy ciężar na tym sprzęcie"
             return if (atTop) {
                 exhaustedAdvice(
                     item, phase, goal,
-                    repsReason = "Cięższego ciężaru nie złożysz z twoich talerzy, więc dokładamy powtórzeń.",
-                    setReason = "Cięższego ciężaru nie złożysz z twoich talerzy, a powtórzeń jest już dużo - dokładamy serię."
+                    repsReason = "$koniec, więc dokładamy powtórzeń.",
+                    setReason = "$koniec, a powtórzeń jest już dużo - dokładamy serię."
                 )
             } else repsAdvice(item, now, previous)
         }
@@ -570,9 +578,9 @@ object ProgressionAdvisor {
         )
     }
 
-    private fun fmt(v: Double): String =
-        if (abs(v - Math.round(v)) < 0.01) Math.round(v).toString()
-        else String.format(java.util.Locale.getDefault(), "%.1f", v)
+    // Dwa miejsca, nie jedno: 36,15 to stos z talerzykiem, a „36,2" to ciężar,
+    // którego nikt nie ustawi.
+    private fun fmt(v: Double): String = Loading.fmt(v)
 
     private fun confirmedEnough(item: PlanItem, history: List<Outing>, step: Double?): Boolean {
         if (step == null || step <= FINE_STEP_PERCENT) return true
@@ -791,6 +799,7 @@ object ProgressionAdvisor {
         item: PlanItem,
         history: List<Outing>,
         now: Outing,
+        inventory: Inventory,
         phase: Phase,
         goal: TrainingGoal,
         rirUseless: Boolean,
@@ -798,7 +807,7 @@ object ProgressionAdvisor {
     ): Advice? {
         if (item.repsTo <= 0) return null
 
-        if (falling(history, rirUseless)) return fallingAdvice(item, now, phase)
+        if (falling(history, rirUseless)) return fallingAdvice(item, now, inventory, phase)
         if (!stalled(history, rirUseless)) return null
 
         // Cztery tygodnie poniżej dołu zakresu to nie brak bodźca, tylko za
@@ -806,7 +815,7 @@ object ProgressionAdvisor {
         // bo 11/9/8/7 to trening w zakresie, choć ostatnia seria ma siedem.
         if (!averages(now.topSets.take(item.sets), item.repsFrom)) {
             return weightDown(
-                item, now,
+                item, now, inventory,
                 "Od $STALL_WEEKS tygodni nie dochodzisz do ${powtorzen(item.repsFrom)} w serii. " +
                     "Lżejszy ciężar pozwoli znowu ruszyć."
             )
@@ -827,7 +836,7 @@ object ProgressionAdvisor {
         // komplecie serii nie ma już czego dokładać - zostaje stare zejście.
         if (goal == TrainingGoal.STRENGTH || item.sets >= MAX_SETS) {
             return weightDown(
-                item, now,
+                item, now, inventory,
                 "Od $STALL_WEEKS tygodni wyniki stoją w miejscu. Lżejszy ciężar pozwoli znowu ruszyć."
             )
         }
@@ -863,10 +872,10 @@ object ProgressionAdvisor {
      * nie schodzimy: doradca milczy przy jednej serii (krok 0), więc ostatnia
      * odjęta seria wyłączałaby mu ćwiczenie.
      */
-    private fun fallingAdvice(item: PlanItem, now: Outing, phase: Phase): Advice {
+    private fun fallingAdvice(item: PlanItem, now: Outing, inventory: Inventory, phase: Phase): Advice? {
         if (item.sets <= MIN_SETS) {
             return weightDown(
-                item, now,
+                item, now, inventory,
                 "Od dwóch treningów wyniki spadają, a serii mniej już nie ma. Lżejszy ciężar pozwoli znowu ruszyć."
             )
         }
@@ -934,12 +943,19 @@ object ProgressionAdvisor {
         return null
     }
 
-    private fun weightDown(item: PlanItem, now: Outing, reason: String): Advice {
-        val target = now.topWeight * (1.0 - DELOAD_PERCENT / 100.0)
+    /**
+     * Zejście o około [DELOAD_PERCENT]% na ciężar, który da się ustawić.
+     *
+     * null, gdy lżejszego nie ma (najlżejsza płyta, sama masa ciała) - wtedy
+     * dalsze kroki dają cel powtórzeń, zamiast zejścia donikąd.
+     */
+    private fun weightDown(item: PlanItem, now: Outing, inventory: Inventory, reason: String): Advice? {
+        val target = GearWeights.backOff(now.topWeight, 1.0 - DELOAD_PERCENT / 100.0, item.gear, inventory)
+            ?: return null
         return Advice(
             item = item,
             kind = Kind.WEIGHT_DOWN,
-            weightKg = (target * 10).roundToInt() / 10.0,
+            weightKg = target,
             reason = reason,
             preselected = false
         )

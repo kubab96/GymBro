@@ -72,10 +72,8 @@ import pl.gymbro.data.Program
 import pl.gymbro.data.ProgramRepository
 import pl.gymbro.data.ProgressMode
 import pl.gymbro.data.UserProfile
-import pl.gymbro.data.roundKg
-import pl.gymbro.gym.LoadMode
+import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.Loading
-import pl.gymbro.gym.PlateCalculator
 import pl.gymbro.gym.PlanVolume
 
 // ---- Edytor jednostki ---------------------------------------------------------
@@ -293,8 +291,7 @@ private fun AddExercisesButton(onClick: () -> Unit) {
 private fun summaryPills(item: PlanItem, inventory: Inventory): List<String> = buildList {
     add(if (item.hasRepRange) "${item.sets} × ${item.repGoal}" else plural(item.sets, "seria", "serie", "serii"))
     if (item.hasTargetWeight) {
-        val r = PlateCalculator.resolve(item.targetKg, item.equipment, inventory)
-        add("${Loading.fmt(r.actualKg)} ${item.equipment.weightUnitLabel}")
+        add("${Loading.fmt(GearWeights.nearest(item.targetKg, item.gear, inventory))} ${item.equipment.weightUnitLabel}")
     } else add("bez ciężaru")
     if (item.hasRest) add("${item.restSec / 60}:%02d".format(item.restSec % 60))
     if (item.progress != ProgressMode.ALL) add(item.progress.label.lowercase())
@@ -336,7 +333,6 @@ private fun ExerciseCard(
     onDelete: () -> Unit,
     onAdvice: (accept: Boolean) -> Unit
 ) {
-    val mode = LoadMode.of(item.equipment, inventory)
     // Które pole się wpisuje: serie, powtórzenia, ciężar, przerwa.
     var typing by remember { mutableStateOf<String?>(null) }
     val close = { typing = null }
@@ -354,7 +350,7 @@ private fun ExerciseCard(
         "kg" -> NumberEntrySheet(
             title = item.exerciseName + " - ciężar", initial = item.targetKg,
             kind = NumberKind.WEIGHT, unit = item.equipment.weightUnitLabel,
-            values = weightValues(mode, inventory, item.step), onDismiss = close,
+            values = GearWeights.all(item.gear, inventory), onDismiss = close,
             onPick = { onChange(item.copy(targetKg = it)); close() }
         )
         "rest" -> NumberEntrySheet(
@@ -480,18 +476,10 @@ private fun ExerciseCard(
                 Stepper(
                     label = "${Loading.fmt(item.targetKg)} ${item.equipment.weightUnitLabel}",
                     onMinus = {
-                        val w = if (mode != null) {
-                            PlateCalculator.nextDown(item.targetKg, mode, inventory)?.totalKg
-                                ?: item.targetKg
-                        } else roundKg((item.targetKg - item.step).coerceAtLeast(0.0))
-                        onChange(item.copy(targetKg = w))
+                        onChange(item.copy(targetKg = GearWeights.next(item.targetKg, item.gear, inventory, up = false)))
                     },
                     onPlus = {
-                        val w = if (mode != null) {
-                            PlateCalculator.nextUp(item.targetKg, mode, inventory)?.totalKg
-                                ?: item.targetKg
-                        } else roundKg(item.targetKg + item.step)
-                        onChange(item.copy(targetKg = w))
+                        onChange(item.copy(targetKg = GearWeights.next(item.targetKg, item.gear, inventory, up = true)))
                     },
                     // Wpisany ciężar dociąga się do tego, co da się złożyć
                     // z talerzy - ciężar, którego nie da się nałożyć, nie jest ciężarem.
@@ -509,11 +497,8 @@ private fun ExerciseCard(
                 )
                 OutlinedButton(onClick = {
                     // Start od najmniejszego ciężaru, który da się nałożyć -
-                    // przy sztandze to sam gryf, przy maszynie jeden krok.
-                    val start = if (mode != null) {
-                        PlateCalculator.nextUp(0.0, mode, inventory)?.totalKg ?: item.step
-                    } else item.step
-                    onChange(item.copy(targetKg = start))
+                    // przy sztandze to sam gryf, przy maszynie pierwsza płyta.
+                    onChange(item.copy(targetKg = GearWeights.lightest(item.gear, inventory)))
                 }, modifier = Modifier.padding(top = 6.dp)) { Text("Ustaw ciężar") }
             }
 

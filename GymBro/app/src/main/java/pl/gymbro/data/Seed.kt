@@ -30,6 +30,7 @@ object Seed {
         })
         seedExerciseLibrary(db)
         kettlebellSteps(db)
+        GearCatalog.populate(db)
     }
 
     /**
@@ -86,30 +87,12 @@ object Seed {
     fun needsOf(name: String): List<Set<Gear>> = NEEDS[name].orEmpty()
 
     /** Czy posiadany sprzęt spełnia wymagania ćwiczenia. */
-    fun needsMet(name: String, owned: Set<Gear>): Boolean {
-        val mam = withGymStations(owned)
-        return needsOf(name).all { group -> group.any { it in mam } }
-    }
+    fun needsMet(name: String, owned: Set<Gear>): Boolean =
+        needsOf(name).all { group -> group.any { it in owned } }
 
     /** Grupy wymagań, których posiadany sprzęt nie spełnia. */
-    fun missingNeeds(name: String, owned: Set<Gear>): List<Set<Gear>> {
-        val mam = withGymStations(owned)
-        return needsOf(name).filter { group -> group.none { it in mam } }
-    }
-
-    /**
-     * „Komplet maszyn (siłownia)" to pełna siłownia, a w niej ławki, stojaki
-     * i drążek stoją zawsze. Bez tego lista zapisana, zanim stojaki i ławki
-     * dało się zaznaczyć osobno (sztanga plus komplet maszyn), po
-     * aktualizacji gubiła przysiad i wyciskanie leżąc.
-     */
-    private val GYM_STATIONS = setOf(
-        Gear.BENCH, Gear.ADJ_BENCH, Gear.RACK, Gear.BOX, Gear.PREACHER,
-        Gear.ROMAN_CHAIR, Gear.PULL_UP_BAR, Gear.DIP_BARS
-    )
-
-    private fun withGymStations(owned: Set<Gear>): Set<Gear> =
-        if (Gear.MACHINE in owned) owned + GYM_STATIONS else owned
+    fun missingNeeds(name: String, owned: Set<Gear>): List<Set<Gear>> =
+        needsOf(name).filter { group -> group.none { it in owned } }
 
     // Grupy powtarzające się w wielu ćwiczeniach.
     private val FLAT = setOf(Gear.BENCH, Gear.ADJ_BENCH)
@@ -121,14 +104,9 @@ object Seed {
     private val RINGS = setOf(Gear.SUSPENSION)
     private val LOW_BAR = setOf(Gear.RACK, Gear.SMITH, Gear.SUSPENSION)
     private val LOAD = setOf(Gear.DIP_BELT, Gear.WEIGHTED_VEST)
-
-    /**
-     * Maszyna: konkretna pozycja albo komplet maszyn, który obejmuje każdą.
-     *
-     * Komplet na końcu - ostrzeżenie o brakach pokazuje pierwszą pozycję
-     * z grupy, a „brak: suwnica" mówi więcej niż „brak: komplet maszyn".
-     */
-    private fun machine(vararg g: Gear) = setOf(*g) + Gear.MACHINE
+    private val ANY_CABLE = setOf(Gear.CABLE, Gear.CABLE_CROSSOVER, Gear.MULTI_GYM)
+    private val PULLDOWN = setOf(Gear.LAT_PULLDOWN) + ANY_CABLE
+    private val ROW = setOf(Gear.CABLE_ROW) + ANY_CABLE
 
     internal val NEEDS: Map<String, List<Set<Gear>>> by lazy {
         mapOf(
@@ -175,42 +153,57 @@ object Seed {
             "Uginanie hantla na modlitewniku" to listOf(setOf(Gear.PREACHER)),
 
             // ---- maszyny ----
-            "Suwnica" to listOf(machine(Gear.LEG_PRESS)),
-            "Suwnica jednonóż" to listOf(machine(Gear.LEG_PRESS)),
-            "Wspięcia na palce na suwnicy" to listOf(machine(Gear.LEG_PRESS)),
-            "Hack przysiad" to listOf(machine(Gear.HACK_SQUAT)),
-            "Przysiad wahadłowy" to listOf(machine(Gear.HACK_SQUAT)),
-            "Przysiad z pasem na maszynie" to listOf(machine(Gear.BELT_SQUAT)),
-            "Przysiad na maszynie Smitha" to listOf(machine(Gear.SMITH)),
-            "Wspięcia na palce na maszynie Smitha" to listOf(machine(Gear.SMITH)),
-            "Hip thrust na maszynie Smitha" to listOf(machine(Gear.SMITH), FLAT),
-            "Wyciskanie na maszynie Smitha" to listOf(machine(Gear.SMITH), FLAT),
-            "Wyciskanie skos na maszynie Smitha" to listOf(machine(Gear.SMITH), INCLINE),
-            "Wyprosty nóg na maszynie" to listOf(machine(Gear.LEG_EXT_CURL, Gear.MULTI_GYM)),
-            "Uginanie nóg na maszynie" to listOf(machine(Gear.LEG_EXT_CURL, Gear.MULTI_GYM)),
-            "Uginanie nóg siedząc na maszynie" to listOf(machine(Gear.LEG_EXT_CURL)),
-            "Przywodzenie nóg na maszynie" to listOf(machine(Gear.ABDUCTOR)),
-            "Odwodzenie nóg na maszynie" to listOf(machine(Gear.ABDUCTOR)),
-            "Hip thrust na maszynie" to listOf(machine(Gear.GLUTE_MACHINE)),
-            "Wspięcia na palce" to listOf(machine(Gear.CALF_MACHINE, Gear.SMITH, Gear.LEG_PRESS)),
-            "Wspięcia na palce siedząc" to listOf(machine(Gear.CALF_MACHINE)),
-            "Wyciskanie na maszynie" to listOf(machine(Gear.CHEST_PRESS, Gear.MULTI_GYM)),
-            "Wyciskanie na maszynie skos" to listOf(machine(Gear.CHEST_PRESS)),
-            "Butterfly" to listOf(machine(Gear.PEC_DECK, Gear.MULTI_GYM)),
-            "Odwrotne rozpiętki na maszynie" to listOf(machine(Gear.PEC_DECK)),
-            "Wyciskanie nad głowę na maszynie" to listOf(machine(Gear.SHOULDER_MACHINE)),
-            "Unoszenie bokiem na maszynie" to listOf(machine(Gear.SHOULDER_MACHINE)),
-            "Wiosłowanie na maszynie" to listOf(machine(Gear.ROW_MACHINE, Gear.MULTI_GYM)),
-            "Wiosłowanie na maszynie T-bar" to listOf(machine(Gear.ROW_MACHINE)),
-            "Ściąganie na maszynie" to listOf(machine(Gear.ROW_MACHINE)),
-            "Podciąganie z asystą na maszynie" to listOf(machine(Gear.ASSISTED)),
-            "Dipy z asystą na maszynie" to listOf(machine(Gear.ASSISTED)),
-            "Uginanie na modlitewniku" to listOf(machine(Gear.PREACHER, Gear.ARM_MACHINE)),
-            "Prostowanie na maszynie" to listOf(machine(Gear.ARM_MACHINE)),
-            "Dipy na maszynie" to listOf(machine(Gear.ARM_MACHINE, Gear.ASSISTED)),
-            "Spięcia brzucha na maszynie" to listOf(machine(Gear.AB_MACHINE)),
-            "Wyprost bioder na ławce rzymskiej" to listOf(machine(Gear.ROMAN_CHAIR)),
-            "Wyprosty tułowia na ławce rzymskiej" to listOf(machine(Gear.ROMAN_CHAIR)),
+            "Suwnica" to listOf(setOf(Gear.LEG_PRESS)),
+            "Suwnica jednonóż" to listOf(setOf(Gear.LEG_PRESS)),
+            "Wspięcia na palce na suwnicy" to listOf(setOf(Gear.LEG_PRESS)),
+            "Hack przysiad" to listOf(setOf(Gear.HACK_SQUAT)),
+            "Przysiad wahadłowy" to listOf(setOf(Gear.HACK_SQUAT)),
+            "Przysiad z pasem na maszynie" to listOf(setOf(Gear.OTHER_MACHINE)),
+            "Przysiad na maszynie Smitha" to listOf(setOf(Gear.SMITH)),
+            "Wspięcia na palce na maszynie Smitha" to listOf(setOf(Gear.SMITH)),
+            "Hip thrust na maszynie Smitha" to listOf(setOf(Gear.SMITH), FLAT),
+            "Wyciskanie na maszynie Smitha" to listOf(setOf(Gear.SMITH), FLAT),
+            "Wyciskanie skos na maszynie Smitha" to listOf(setOf(Gear.SMITH), INCLINE),
+            "Wyprosty nóg na maszynie" to listOf(setOf(Gear.LEG_EXTENSION, Gear.MULTI_GYM)),
+            "Uginanie nóg na maszynie" to listOf(setOf(Gear.LEG_CURL, Gear.MULTI_GYM)),
+            "Uginanie nóg siedząc na maszynie" to listOf(setOf(Gear.LEG_CURL)),
+            "Przywodzenie nóg na maszynie" to listOf(setOf(Gear.ABDUCTOR)),
+            "Odwodzenie nóg na maszynie" to listOf(setOf(Gear.ABDUCTOR)),
+            "Hip thrust na maszynie" to listOf(setOf(Gear.OTHER_MACHINE)),
+            "Wspięcia na palce" to listOf(setOf(Gear.CALF_MACHINE, Gear.SMITH, Gear.LEG_PRESS)),
+            "Wspięcia na palce siedząc" to listOf(setOf(Gear.CALF_MACHINE)),
+            "Wyciskanie na maszynie" to listOf(setOf(Gear.CHEST_PRESS, Gear.MULTI_GYM)),
+            "Wyciskanie na maszynie skos" to listOf(setOf(Gear.CHEST_PRESS)),
+            "Butterfly" to listOf(setOf(Gear.PEC_DECK, Gear.MULTI_GYM)),
+            "Odwrotne rozpiętki na maszynie" to listOf(setOf(Gear.PEC_DECK)),
+            "Wyciskanie nad głowę na maszynie" to listOf(setOf(Gear.SHOULDER_MACHINE)),
+            "Unoszenie bokiem na maszynie" to listOf(setOf(Gear.OTHER_MACHINE, Gear.SHOULDER_MACHINE)),
+            "Wiosłowanie na maszynie" to listOf(setOf(Gear.ROW_MACHINE, Gear.MULTI_GYM)),
+            "Wiosłowanie na maszynie T-bar" to listOf(setOf(Gear.ROW_MACHINE)),
+            "Ściąganie na maszynie" to listOf(setOf(Gear.PULLDOWN_MACHINE)),
+            "Podciąganie z asystą na maszynie" to listOf(setOf(Gear.ASSISTED)),
+            "Dipy z asystą na maszynie" to listOf(setOf(Gear.ASSISTED)),
+            "Uginanie na modlitewniku" to listOf(setOf(Gear.BICEPS_MACHINE, Gear.PREACHER)),
+            "Prostowanie na maszynie" to listOf(setOf(Gear.TRICEPS_MACHINE)),
+            "Dipy na maszynie" to listOf(setOf(Gear.TRICEPS_MACHINE, Gear.ASSISTED)),
+            "Spięcia brzucha na maszynie" to listOf(setOf(Gear.AB_MACHINE)),
+            "Wyprost bioder na ławce rzymskiej" to listOf(setOf(Gear.ROMAN_CHAIR)),
+            "Wyprosty tułowia na ławce rzymskiej" to listOf(setOf(Gear.ROMAN_CHAIR)),
+
+            // ---- wyciągi ----
+            // Regulowany i brama zastąpią każdy, odwrotnie już nie: przy
+            // wyciągu do wiosłowania nie ma gdzie zrobić ściągania.
+            "Ściąganie drążka wyciągu górnego" to listOf(PULLDOWN),
+            "Ściąganie drążka wąskim chwytem" to listOf(PULLDOWN),
+            "Ściąganie drążka podchwytem" to listOf(PULLDOWN),
+            "Ściąganie drążka jednorącz" to listOf(PULLDOWN),
+            "Wiosłowanie na wyciągu siedząc" to listOf(ROW),
+            "Wiosłowanie na wyciągu szerokim chwytem" to listOf(ROW),
+            "Rozpiętki na bramie" to listOf(ANY_CABLE),
+            "Rozpiętki na bramie z dołu" to listOf(ANY_CABLE),
+            "Rozpiętki na bramie z góry" to listOf(ANY_CABLE),
+            "Odwrotne rozpiętki na bramie" to listOf(ANY_CABLE),
+            "Uginanie na bramie" to listOf(ANY_CABLE),
 
             // ---- drążek, poręcze, kółka ----
             "Podciąganie na drążku" to listOf(PULL),
@@ -255,6 +248,58 @@ object Seed {
             "Rzuty piłką o podłogę" to listOf(setOf(Gear.SLAM_BALL, Gear.MEDICINE_BALL)),
             "Pchanie sanek" to listOf(setOf(Gear.SLED))
         )
+    }
+
+    // ---- Na czym robi się ćwiczenie ------------------------------------------
+
+    /**
+     * Pozycja z bazy sprzętu dla ćwiczenia - z niej liczy się jego ciężar.
+     *
+     * Osobno od [NEEDS]: tam jest „co wystarczy, żeby dało się zrobić", razem
+     * z zamiennikami, tutaj jedna rzecz, na której się to zwykle robi. Lista
+     * zna tylko odstępstwa; reszta idzie na główną pozycję swojego rodzaju,
+     * a na maszynie - na „inną maszynę".
+     */
+    fun gearOf(name: String, equipment: Equipment): Gear =
+        GEAR_OF[name]?.takeIf { it.equipment == equipment } ?: Gear.mainOf(equipment)
+
+    internal val GEAR_OF: Map<String, Gear> by lazy {
+        fun na(g: Gear, vararg names: String) = names.map { it to g }
+        listOf(
+            na(Gear.EZ_BAR, "Uginanie sztangi łamanej", "Francuskie sztangą łamaną leżąc"),
+            na(Gear.TRAP_BAR, "Martwy ciąg z trap bar"),
+
+            na(Gear.LAT_PULLDOWN, "Ściąganie drążka wyciągu górnego", "Ściąganie drążka wąskim chwytem",
+                "Ściąganie drążka podchwytem", "Ściąganie drążka jednorącz"),
+            na(Gear.CABLE_ROW, "Wiosłowanie na wyciągu siedząc", "Wiosłowanie na wyciągu szerokim chwytem"),
+            na(Gear.CABLE_CROSSOVER, "Rozpiętki na bramie", "Rozpiętki na bramie z dołu",
+                "Rozpiętki na bramie z góry", "Odwrotne rozpiętki na bramie", "Uginanie na bramie"),
+
+            na(Gear.LEG_PRESS, "Suwnica", "Suwnica jednonóż", "Wspięcia na palce na suwnicy"),
+            na(Gear.HACK_SQUAT, "Hack przysiad", "Przysiad wahadłowy"),
+            na(Gear.LEG_EXTENSION, "Wyprosty nóg na maszynie"),
+            na(Gear.LEG_CURL, "Uginanie nóg na maszynie", "Uginanie nóg siedząc na maszynie"),
+            na(Gear.ABDUCTOR, "Przywodzenie nóg na maszynie", "Odwodzenie nóg na maszynie"),
+            na(Gear.CALF_MACHINE, "Wspięcia na palce", "Wspięcia na palce siedząc"),
+            na(Gear.CHEST_PRESS, "Wyciskanie na maszynie", "Wyciskanie na maszynie skos"),
+            na(Gear.PEC_DECK, "Butterfly", "Odwrotne rozpiętki na maszynie"),
+            na(Gear.SHOULDER_MACHINE, "Wyciskanie nad głowę na maszynie"),
+            na(Gear.ROW_MACHINE, "Wiosłowanie na maszynie", "Wiosłowanie na maszynie T-bar"),
+            na(Gear.PULLDOWN_MACHINE, "Ściąganie na maszynie"),
+            na(Gear.ASSISTED, "Podciąganie z asystą na maszynie", "Dipy z asystą na maszynie"),
+            na(Gear.BICEPS_MACHINE, "Uginanie na modlitewniku"),
+            na(Gear.TRICEPS_MACHINE, "Prostowanie na maszynie", "Dipy na maszynie"),
+            na(Gear.AB_MACHINE, "Spięcia brzucha na maszynie"),
+            na(Gear.SMITH, "Przysiad na maszynie Smitha", "Wyciskanie na maszynie Smitha",
+                "Wyciskanie skos na maszynie Smitha", "Hip thrust na maszynie Smitha",
+                "Wspięcia na palce na maszynie Smitha"),
+            na(Gear.OTHER_MACHINE, "Hip thrust na maszynie", "Przysiad z pasem na maszynie",
+                "Unoszenie bokiem na maszynie"),
+            na(Gear.ROMAN_CHAIR, "Wyprost bioder na ławce rzymskiej", "Wyprosty tułowia na ławce rzymskiej"),
+
+            na(Gear.MINI_BANDS, "Mostek biodrowy z minibandem", "Odwodzenie nóg z minibandem",
+                "Spacer boczny z minibandem")
+        ).flatten().toMap()
     }
 
     /**

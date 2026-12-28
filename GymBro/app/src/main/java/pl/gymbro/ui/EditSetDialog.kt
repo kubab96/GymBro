@@ -23,13 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import pl.gymbro.data.Equipment
+import pl.gymbro.data.GearItem
 import pl.gymbro.data.Inventory
 import pl.gymbro.data.SetEntry
-import pl.gymbro.data.roundKg
-import pl.gymbro.gym.LoadMode
+import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.Loading
-import pl.gymbro.gym.PlateCalculator
 
 /**
  * Poprawianie zapisanej serii - arkusz od dołu.
@@ -40,7 +38,7 @@ import pl.gymbro.gym.PlateCalculator
  * ale jako osobny przycisk, a nie skutek dotknięcia kafelka.
  *
  * Arkusz jest jeden dla trwającego treningu i dla historii. Dlatego bierze
- * nazwę, sprzęt i krok wprost, a nie pozycję planu: trening sprzed miesiąca
+ * nazwę i sprzęt wprost, a nie pozycję planu: trening sprzed miesiąca
  * mógł iść według planu, którego już nie ma, a serię dalej trzeba umieć
  * poprawić.
  *
@@ -52,15 +50,14 @@ import pl.gymbro.gym.PlateCalculator
 internal fun EditSetDialog(
     entry: SetEntry,
     exerciseName: String,
-    equipment: Equipment,
-    step: Double,
+    gear: GearItem,
+    unit: String,
     showWeight: Boolean,
     inventory: Inventory,
     onDismiss: () -> Unit,
     onSave: (Double, Int, Int?) -> Unit,
     onDelete: () -> Unit
 ) {
-    val mode = LoadMode.of(equipment, inventory)
     var weight by remember(entry.id) { mutableStateOf(entry.weightKg) }
     var reps by remember(entry.id) { mutableStateOf(entry.reps) }
     // Zapas wchodzi do poprawki z tym, co zapisano - inaczej arkusz milczał
@@ -72,8 +69,8 @@ internal fun EditSetDialog(
             title = exerciseName + " - ciężar",
             initial = weight,
             kind = NumberKind.WEIGHT,
-            unit = equipment.weightUnitLabel,
-            values = weightValues(mode, inventory, step),
+            unit = unit,
+            values = GearWeights.all(gear, inventory),
             onDismiss = { typing = null },
             onPick = { weight = it; typing = null }
         )
@@ -116,18 +113,10 @@ internal fun EditSetDialog(
 
             if (showWeight) {
                 BigStepper(
-                    caption = "CIĘŻAR · ${equipment.weightUnitLabel.uppercase()}",
+                    caption = "CIĘŻAR · ${unit.uppercase()}",
                     value = Loading.fmt(weight),
-                    onMinus = {
-                        weight = if (mode != null) {
-                            PlateCalculator.nextDown(weight, mode, inventory)?.totalKg ?: weight
-                        } else roundKg((weight - step).coerceAtLeast(0.0))
-                    },
-                    onPlus = {
-                        weight = if (mode != null) {
-                            PlateCalculator.nextUp(weight, mode, inventory)?.totalKg ?: weight
-                        } else roundKg(weight + step)
-                    },
+                    onMinus = { weight = GearWeights.next(weight, gear, inventory, up = false) },
+                    onPlus = { weight = GearWeights.next(weight, gear, inventory, up = true) },
                     onValueClick = { typing = "w" }
                 )
                 Spacer(Modifier.height(10.dp))

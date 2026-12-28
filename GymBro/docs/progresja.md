@@ -128,7 +128,7 @@ Twój sprzęt, policzone z bazy (gryf 10 kg; 10×4, 5×8, 3.4×4, 1.15×4):
 | sztanga | 0.90 kg | 1.4 kg przy 80 kg = **1.8%** |
 | hantel pojedynczy | 0.40 kg | 0.9 kg przy 20 kg = **4.5%** |
 | para hantli | 0.50 kg | 1.8 kg przy 20 kg = **9.0%** |
-| wyciąg / bez ograniczeń | dowolny | ~2.5% |
+| wyciąg, maszyna | z bazy sprzętu, na start 2.5 kg | 2.5 kg przy 35 kg = **7.1%**; z talerzykiem 1.15 kg = **3.3%** |
 
 Mówiłeś, że **w większości ciężar będzie dowolny** - wtedy ten problem
 znika i gramy ciężarem. Problem dotyczy pary hantli, gdzie jeden próg to 9%.
@@ -326,9 +326,16 @@ dopiero, gdy powtórzenia urosną z zapasu albo zakres przy ćwiczeniu zostanie
 wydłużony ręcznie. *Konwencja: granica 15 i warunek „co najmniej próg
 startu na nowym ciężarze".*
 
-**Wyciąg, maszyna i hantle bez ograniczeń chodzą po progach kroku**
-(`StepLadder`, krok z ćwiczenia, domyślnie 2,5 kg), tych samych co na
-zegarku. Wcześniej pusta drabinka znaczyła „ciężar płynny" i doradca
+**Wyciąg i maszyna chodzą po progach swojej pozycji w bazie sprzętu**
+(`GearWeights`, zakresy „od - do - co ile", na start co 2,5 kg bez końca),
+tych samych co na zegarku. Progi liczą się od początku stosu, nie od bieżącego
+ciężaru. **Dokładany talerzyk** (np. 1,15 kg) daje próg między płytami:
+35 → 36,15 → 37,5. Propozycje go używają, więc podwyżki są mniejsze i częstsze;
+cofnięcie zdejmuje co najmniej całą płytę, bo sam talerzyk to za mało. Na
+ekranie treningu to jedna płyta, a w propozycji do planu płyta najbliższa 90%
+(35 → 32,5, 100 → 90). *Konwencja.*
+Na końcu stosu dzieje się to samo co przy wyczerpanych talerzach. Hantle
+i sztanga bez ograniczeń idą dalej równym krokiem 2,5 kg. Wcześniej pusta drabinka znaczyła „ciężar płynny" i doradca
 proponował +2,5% - 36 kg na stosie co 2,5. Skok o jeden próg stosu to przy
 wyciągu zwykle 6-13%, więc te ćwiczenia idą ścieżką grubego progu sprawdzaną
 tonażem.
@@ -598,6 +605,12 @@ jednym treningu bez odbicia karta mówi „zostań jeszcze jeden trening",
 zamiast odejmować kolejną. Na redukcji seria wraca tylko po odbiciu; bez
 niego działa dalej reguła spadku. Serie zmniejszone ręcznie w edytorze nie
 wracają same, bo przed nimi nie było spadku.
+
+**Zejście trafia w ciężar, który da się ustawić** (`GearWeights.backOff`, od
+28.12.2026): płyta albo układ talerzy najbliższy 90%, zawsze lżej niż teraz.
+Wcześniej było to gołe 90%, więc z 35 kg na wyciągu wychodziło 31,5 - między
+płytami. Gdy lżej się nie da (pierwsza płyta, sam gryf, sama masa ciała),
+zamiast zejścia jest cel powtórzeń.
 
 Propozycje w tył (zejście, seria mniej) przychodzą odznaczone, dołożenie
 i powrót serii - zaznaczone.

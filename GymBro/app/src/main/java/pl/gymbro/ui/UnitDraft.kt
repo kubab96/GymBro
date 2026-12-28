@@ -115,7 +115,7 @@ internal class UnitDraft(plan: Plan) {
                 // Bez partii dodane ćwiczenie nie liczyłoby się w liczniku
                 // serii aż do zapisu i ponownego wczytania z bazy.
                 muscleGroup = e.muscleGroup,
-                stepKg = e.stepKg
+                gear = e.gear
             )
         }
     }
