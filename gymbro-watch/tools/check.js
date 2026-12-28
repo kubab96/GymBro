@@ -4015,6 +4015,60 @@ async function main() {
     q.state.reps === celR && q.state.weight === celW, q.state.weight + ' x ' + q.state.reps)
   phone.setJakOstatnia(false)
 
+  section('Tytul poprawki liczy serie z planu')
+  // Zgloszone 23.12: po usunieciu jednej z trzech serii poprawka pokazywala
+  // "SERIA 2 Z 2" i wygladalo to jak skrocone cwiczenie.
+  for (const gluchy of [false, true]) {
+    for (const ktora of [0, 1, 2]) {
+      const opis = 'usunieta ' + (ktora + 1) + (gluchy ? ', bez telefonu' : ', z telefonem')
+      r1 = await swieza()
+      q = r1.page
+      h = r1.handlers
+      q.startUnit(0)
+      await flush(); await flush(); await flush()
+      phone.setGlucha(gluchy)
+      q.state.data.exercises[0].sets = 3
+      q.zmienione()
+      await seriaW(q); await seriaW(q); await seriaW(q)
+      if (!gluchy) await suszW(q, h)
+      q.state.index = 0
+      q.showView(VIEW.LOG)
+      q.openFix(ktora)
+      q.fixDelete()
+      q.usunSerie()
+      if (!gluchy) await suszW(q, h)
+      q.state.index = 0
+      q.openFix(1)
+      ok(opis + ': tytul z planu', q.w.fixTitle.attrs.text === 'SERIA 2 Z 3', q.w.fixTitle.attrs.text)
+      const cw = q.state.data.exercises[0]
+      ok(opis + ': jedna do zrobienia', cw.sets === 3 && q.shownDone(cw) === 2,
+        q.shownDone(cw) + ' z ' + cw.sets)
+      q.state.phase = 'set'
+      q.showView(VIEW.SETS)
+      ok(opis + ': ekran serii 3 / 3', q.w.count.attrs.text === '3 / 3', q.w.count.attrs.text)
+      phone.setGlucha(false)
+      zgas(q, h)
+    }
+  }
+  // Seria ponad plan: "SERIA 4 Z 3" byloby bez sensu.
+  r1 = await swieza()
+  q = r1.page
+  h = r1.handlers
+  q.startUnit(0)
+  await flush(); await flush(); await flush()
+  q.state.data.exercises[0].sets = 3
+  q.zmienione()
+  for (let i = 0; i < 4; i++) {
+    q.state.index = 0
+    await seriaW(q)
+  }
+  q.state.index = 0
+  q.showView(VIEW.LOG)
+  q.openFix(3)
+  ok('czwarta seria przy trzech w planie', q.w.fixTitle.attrs.text === 'SERIA 4 Z 4',
+    q.w.fixTitle.attrs.text)
+  zgas(q, h)
+
   section('Serie i zapas bez telefonu, wszystkie w dzienniku')
   // Zgloszone: trzy serie zrobione, w dzienniku dwie, zapasu do drugiej
   // nie ma, a przy innych cwiczeniach dziennik pusty, choc licznik mowi

@@ -3760,7 +3760,11 @@ Page({
     const ex = this.current()
     if (!fix || !ex) return
     this.setText(w.fixName, ex.name)
-    this.setText(w.fixTitle, 'SERIA ' + fix.nr + ' Z ' + this.logRows().length)
+    // Ile z planu, nie ile zapisanych: po usunieciu jednej z trzech serii
+    // stalo tu "SERIA 2 Z 2" i wygladalo, jakby cwiczenie sie skrocilo.
+    // Serie dodatkowe wychodza poza plan - wtedy liczy sie to, co zapisane.
+    this.setText(w.fixTitle, 'SERIA ' + fix.nr + ' Z ' +
+      Math.max(ex.sets || 0, this.logRows().length))
     this.setText(w.fixWLabel, ex.hasWeight ? this.jednostkaKg(ex).toUpperCase() : 'KG')
     this.setText(w.fixWValue, ex.hasWeight ? this.num(fix.weight) : '-')
     this.setText(w.fixRValue, String(fix.reps))
