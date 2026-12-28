@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-011 |
 | Data | 2026-12-28 |
-| Status | in-progress |
+| Status | done |
 | Obszar | gymbro-watch |
 | Gałąź | master |
 
@@ -92,3 +92,4 @@ TAK. Zegarek, ekran poprawki: inna liczba w tym samym napisie, mieści się.
 | 2026-12-28 | /implement | bez poprawki pada 6 sprawdzen tytulu, z nia zadne; obrazek było / jest i kod QR wysłane |
 | 2026-12-28 | /runcheck | ✅ `check.js` 838 z 838, ✅ `zeus build`; `fuzz.js` niepotrzebny - kolejka, wysyłka i `apply` bez zmian |
 | 2026-12-28 | /commit | reviewer: APPROVED |
+| 2026-12-28 | /merge | commit d36f008, push na `origin/master` |
