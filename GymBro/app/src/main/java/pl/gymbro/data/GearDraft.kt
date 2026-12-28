@@ -20,6 +20,15 @@ data class GearDraft(
     val owned: List<GearItem> get() = items.filter { it.owned && it.kind.selectable }
 
     /**
+     * Lista w Profilu: to, na czym ustawia się ciężar.
+     *
+     * Ławka, stojaki i drążek nie mają żadnych ustawień i stały tam jak puste
+     * wiersze. Zaznacza się je w katalogu, bo dalej decydują, które ćwiczenia
+     * da się zrobić. Własna pozycja zostaje zawsze - usuwa się ją tylko stąd.
+     */
+    val withWeights: List<GearItem> get() = owned.filter { it.load != GearLoad.NONE || it.isCustom }
+
+    /**
      * Na czym można robić ćwiczenie: mój sprzęt z ciężarem i masa ciała.
      *
      * Pusta lista w Profilu znaczy „mam wszystko", więc wtedy cały katalog -

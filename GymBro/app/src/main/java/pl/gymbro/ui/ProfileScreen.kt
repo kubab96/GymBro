@@ -169,7 +169,8 @@ fun ProfileScreen() {
     // Na ekranie pozycji stoi coś, czego nie da się zapisać - np. zakresy, które
     // na siebie nachodzą. Szkic trzyma wtedy ostatnią poprawną wersję.
     var gearBroken by remember { mutableStateOf(false) }
-    var leavingGear by remember { mutableStateOf(false) }
+    // Dokąd prowadzi wyjście, które czeka na odpowiedź; null, gdy nie ma pytania.
+    var leavingGear by remember { mutableStateOf<ProfileSub?>(null) }
     // Które ćwiczenia stoją na której pozycji - do pytania o zamiennik.
     var gearUsage by remember { mutableStateOf<Map<Long, List<String>>>(emptyMap()) }
     var editedGear by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -465,13 +466,13 @@ fun ProfileScreen() {
     // Przed sprawdzeniem `loaded`, bo uchwyt musi zyc w kazdym skladaniu:
     // wypadniecie z drzewa i powrot odpalilyby go po raz drugi.
     TabReselectHandler {
-        // Bez ekranu pozycji nie ma gdzie poprawić tego, co było źle wpisane,
-        // a Zapisz zostałby wyszarzony na zawsze. Wraca stan sprzed wejścia,
-        // nie ostatni, który przypadkiem był poprawny w połowie wpisywania.
-        if (gearBroken && sub == ProfileSub.GEAR_EDIT) gearBefore?.let { gear = gear.put(it) }
-        gearBroken = false
-        leavingGear = false
-        sub = ProfileSub.NONE
+        // Niedokończony wpis pyta, jak przy strzałce wstecz - dotknięcie
+        // zakładki gubiło całą własną maszynę bez słowa.
+        if (gearBroken) leavingGear = ProfileSub.NONE
+        else {
+            leavingGear = null
+            sub = ProfileSub.NONE
+        }
     }
 
     // Okno pytania stoi przed wczesnymi wyjściami z funkcji. Niżej nie
@@ -607,18 +608,18 @@ fun ProfileScreen() {
         }
 
         ProfileSub.GEAR_NEW -> {
-            if (leavingGear) {
+            leavingGear?.let { cel ->
                 UnsavedChangesDialog(
                     canSave = false,
-                    onStay = { leavingGear = false },
+                    onStay = { leavingGear = null },
                     onSave = {},
-                    onDiscard = { leavingGear = false; gearBroken = false; sub = ProfileSub.GEAR_PICK }
+                    onDiscard = { leavingGear = null; gearBroken = false; sub = cel }
                 )
             }
             OwnGearScreen(
                 inventory = shownInventory,
                 modifier = Modifier.padding(horizontal = 14.dp),
-                onBack = { if (gearBroken) leavingGear = true else sub = ProfileSub.GEAR_PICK },
+                onBack = { if (gearBroken) leavingGear = ProfileSub.GEAR_PICK else sub = ProfileSub.GEAR_PICK },
                 onTyping = { gearBroken = it },
                 onAdd = {
                     gear = gear.put(it.copy(owned = true))
@@ -656,17 +657,17 @@ fun ProfileScreen() {
             }
             // Wpisane coś, czego nie da się zapisać: wyjście pyta, zamiast po
             // cichu zostawić ostatnią poprawną wersję.
-            val wyjdz = { if (gearBroken) leavingGear = true else sub = ProfileSub.GEAR }
-            if (leavingGear) {
+            val wyjdz = { if (gearBroken) leavingGear = ProfileSub.GEAR else sub = ProfileSub.GEAR }
+            leavingGear?.let { cel ->
                 UnsavedChangesDialog(
                     canSave = false,
-                    onStay = { leavingGear = false },
+                    onStay = { leavingGear = null },
                     onSave = {},
                     onDiscard = {
                         gearBefore?.let { gear = gear.put(it) }
-                        leavingGear = false
+                        leavingGear = null
                         gearBroken = false
-                        sub = ProfileSub.GEAR
+                        sub = cel
                     }
                 )
             }
@@ -683,8 +684,13 @@ fun ProfileScreen() {
                 if (item.isCustom) {
                     TextButton(
                         onClick = {
-                            if (gear.usersOf(item.id, gearUsage).isNotEmpty()) sub = ProfileSub.GEAR_MOVE
-                            else {
+                            if (gear.usersOf(item.id, gearUsage).isNotEmpty()) {
+                                // Po cofnięciu pola powstają od nowa ze szkicu. Bez tego
+                                // wyglądały dobrze, a Zapisz dalej był zablokowany.
+                                if (gearBroken) gearBefore?.let { gear = gear.put(it) }
+                                gearBroken = false
+                                sub = ProfileSub.GEAR_MOVE
+                            } else {
                                 gear.remove(item.id, null, gearUsage)?.let { gear = it }
                                 gearBroken = false
                                 sub = ProfileSub.GEAR
@@ -752,16 +758,17 @@ fun ProfileScreen() {
                     GroupLabel("Mój sprzęt", Modifier.weight(1f))
                     TextButton(onClick = { sub = ProfileSub.GEAR_PICK }) { Text("+ Dodaj sprzęt") }
                 }
-                if (gear.owned.isEmpty()) {
+                if (gear.withWeights.isEmpty()) {
                     Text(
-                        "Nic nie dodano - przyjmuję, że masz wszystko.",
+                        if (gear.owned.isEmpty()) "Nic nie dodano - przyjmuję, że masz wszystko."
+                        else "Nic z ciężarem. Sztangę, hantle albo maszynę dodasz przyciskiem wyżej.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 2.dp)
                     )
                 }
                 GearGroup.entries.forEach { dzial ->
-                    val moje = gear.owned.filter { it.kind.group == dzial }
+                    val moje = gear.withWeights.filter { it.kind.group == dzial }
                     if (moje.isEmpty()) return@forEach
                     GearGroupCard(
                         group = dzial,

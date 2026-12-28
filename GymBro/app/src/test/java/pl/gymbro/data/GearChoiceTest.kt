@@ -60,6 +60,32 @@ class GearChoiceTest {
     }
 
     @Test
+    fun `na liscie sprzetu stoi tylko to, co ma ciezar`() {
+        val bezCiezaru = setOf(Gear.BENCH, Gear.ADJ_BENCH, Gear.RACK, Gear.BOX, Gear.PREACHER, Gear.PULL_UP_BAR, Gear.DIP_BARS)
+        val zCiezarem = setOf(Gear.BARBELL, Gear.DUMBBELL_PAIR, Gear.CABLE, Gear.LEG_PRESS, Gear.ROMAN_CHAIR)
+        val szkic = GearDraft((bezCiezaru + zCiezarem).mapIndexed { i, g -> poz(i + 1L, g) } + masa + brama)
+        assertEquals(zCiezarem, szkic.withWeights.map { it.kind }.toSet())
+        // Zaznaczenie zostaje - z niego żyje filtr ćwiczeń.
+        assertEquals(bezCiezaru + zCiezarem, szkic.ownedKinds)
+    }
+
+    /** Usuwa się ją tylko z tej listy, więc nie może z niej zniknąć. */
+    @Test
+    fun `wlasna pozycja bez ciezaru zostaje na liscie`() {
+        val guma = poz(6, Gear.BANDS, custom = true, name = "Guma czerwona")
+        assertEquals(listOf(guma), GearDraft(listOf(masa, lawka, guma)).withWeights)
+    }
+
+    @Test
+    fun `lawka i stojaki dalej decyduja o cwiczeniach`() {
+        val szkic = GearDraft(listOf(masa, poz(2, Gear.BARBELL), lawka, poz(6, Gear.RACK, owned = false)))
+        fun moge(s: GearDraft) = UserProfile(customGear = true, ownedGear = s.ownedKinds)
+            .canDoExercise("Wyciskanie sztangi leżąc", Equipment.BARBELL)
+        assertFalse(moge(szkic))
+        assertTrue(moge(szkic.mark(setOf(6), true)))
+    }
+
+    @Test
     fun `do wyboru jest moj sprzet i masa ciala, bez lawek`() {
         assertEquals(listOf(masa, wyciag, moja), baza.choices)
         // Nic nie zaznaczone znaczy „mam wszystko" - sama masa ciała nic by nie dała.
