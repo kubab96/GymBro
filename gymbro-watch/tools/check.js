@@ -221,7 +221,12 @@ function makePhone() {
     glucha: false,
     twardyDol: false,
     setTwardyDol(on) { phone.twardyDol = on },
+    // Lista progow podana wprost - stos z talerzykiem albo z wlasnym koncem.
+    twardaGora: false,
+    drabinka: null,
+    setDrabinka(progi, twarda) { phone.drabinka = progi; phone.twardaGora = !!twarda },
     ladderOf(ex) {
+      if (phone.drabinka) return phone.drabinka.slice()
       const w = ex.weight
       const out = []
       for (let i = -3; i <= 3; i++) out.push(Math.round((w + i * 2.5) * 100) / 100)
@@ -296,7 +301,7 @@ function makePhone() {
         }),
         ladder: phone.ladderOf(e),
         atMin: phone.twardyDol,
-        atMax: false,
+        atMax: phone.twardaGora,
         restSec: e.restSec, hasWeight: true, unit: 'kg'
       }))
       let current = exercises.findIndex((e) => e.done < e.sets)
@@ -1820,6 +1825,42 @@ async function main() {
   ok('na prawdziwej granicy staje', page.state.weight === dol,
     page.state.weight + ' vs granica ' + dol)
   phone.setTwardyDol(false)
+
+  section('Stos z talerzykiem: za koncem listy ciezar zostaje na plytach')
+  // Tak liste sklada GearWeights.window: talerzyk 1,15 w srodku, a na obu
+  // koncach dwa sasiednie progi samego stosu. Z talerzykiem na koncu zegarek
+  // szedlby dalej po 1,35 kg i kazdy nastepny ciezar wypadal obok plyty.
+  const naListe = async (progi, twarda) => {
+    phone.setDrabinka(progi, twarda)
+    phone.setTwardyDol(!!twarda)
+    page.state.editedFor = null
+    await page.send('STATE', {}, false)
+    await flush(); await flush()
+    page.state.weight = progi[Math.floor(progi.length / 2)]
+  }
+  const droga = (dir, ile) => {
+    const w = []
+    for (let i = 0; i < ile; i++) { page.stepWeight(dir); w.push(page.state.weight) }
+    return w.join(' ')
+  }
+  await naListe([30, 32.5, 33.65, 35, 36.15, 37.5, 40], false)
+  ok('plus: talerzyk, plyta i dalej same plyty', droga(1, 6) === '36.15 37.5 40 42.5 45 47.5',
+    String(page.state.weight))
+  page.state.weight = 35
+  ok('minus tak samo', droga(-1, 5) === '33.65 32.5 30 27.5 25', String(page.state.weight))
+
+  section('Koniec stosu zatrzymuje w obie strony')
+  await naListe([5, 10, 15, 20], true)
+  ok('na najciezszym staje', droga(1, 3) === '20 20 20', String(page.state.weight))
+  ok('na najlzejszym staje', droga(-1, 5) === '15 10 5 5 5', String(page.state.weight))
+  await naListe([35, 40, 50, 60], true)
+  page.state.weight = 35
+  ok('dwa zakresy: co 5, potem co 10', droga(1, 3) === '40 50 60', String(page.state.weight))
+  phone.setDrabinka(null, false)
+  phone.setTwardyDol(false)
+  page.state.editedFor = null
+  await page.send('STATE', {}, false)
+  await flush(); await flush()
 
   section('Odpowiedz telefonu nie kasuje recznego ciezaru')
   page.stepWeight(1)
