@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-012 |
 | Data | 2026-12-28 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -111,3 +111,4 @@ TAK, telefon, `ui/ProfileScreen.kt`:
 | 2026-12-28 | /implement | start |
 | 2026-12-28 | /runcheck | 737 testów, 0 błędów; assembleDebug OK |
 | 2026-12-28 | /commit | recenzja: APPROVED. Telefon odłączony: niewgrane, K1, K2 i K5 czekają na sprawdzenie na ekranie; K4 prześledzone w kodzie |
+| 2026-12-28 | /merge | commit `7963ec1`, push na `origin/master` |
