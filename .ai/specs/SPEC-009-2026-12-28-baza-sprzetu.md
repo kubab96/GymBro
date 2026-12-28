@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-009 |
 | Data | 2026-12-28 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -193,3 +193,4 @@ TAK, drobne: istniejąca lista sprzętu w Profilu pokazuje nowe nazwy pozycji, a
 | 2026-12-28 | /runcheck | ✅ 712 testów, build, `check.js` 843/843, `fuzz.js` 200 przebiegów bez błędu, `schemat.sh` zgodny |
 | 2026-12-28 | /improve | poprawiona wersja wgrana na telefon: wersja bazy 35, wszystkie sumy przed i po takie same, `awarie.txt` bez zmian |
 | 2026-12-28 | /commit | reviewer: APPROVED. Droga zegarka z prawdziwego `krokCiezaru` zgodna z telefonem na 15 661 startach. Zostaje na później, poza tym specem: plus z ciężaru 0 na zegarku przy talerzyku daje najpierw 1,15; minus przy kroku 5,67 potrafi zejść na 0 |
+| 2026-12-28 | /merge | commity `bdced06` (GymBro) i `92f1828` (zegarek), push na `origin/master`; paczka zegarka bez zmian w działaniu, kod QR wysłany |
