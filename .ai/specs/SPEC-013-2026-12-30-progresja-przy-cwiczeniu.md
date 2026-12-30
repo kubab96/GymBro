@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-013 |
 | Data | 2026-12-30 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -211,3 +211,5 @@ Do akceptacji:
 | 2026-12-30 | /runcheck | testy JVM ✅, `assembleDebug` ✅, `schemat.sh` ✅, `check.js` ✅; zainstalowane na telefonie, ekrany niesprawdzone (telefon zablokowany) - obrazek jest rysunkiem |
 | 2026-12-30 | /commit | reviewer: REJECTED za jeden przykład w `progresja.md` (cel „Siła"), kod bez uwag. Przykład poprawiony i pilnowany testem, bramki powtórzone ✅ |
 | 2026-12-30 | /commit | reviewer: APPROVED. K5, K6, K7, K8, K9 i K11 czekają na sprawdzenie na odblokowanym telefonie |
+| 2026-12-30 | /commit | a7a964d, f3c56b4 |
+| 2026-12-30 | /merge | push na `origin/master` |
