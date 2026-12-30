@@ -85,11 +85,51 @@ class UnitDraftTest {
         assertNull(d.items[0].advice)
     }
 
+    // ---- Propozycja a ręczna zmiana (.ai/specs/SPEC-015-2026-12-30-wpisywanie-ciezaru.md) ----
+
+    private val czeka = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)
+
     @Test
-    fun `wylaczenie dokladania ciezaru zdejmuje propozycje wiekszego ciezaru`() {
-        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)).copy(stepKg = 2.5))
-        d.update(d.items[0].copy(progress = ProgressMode.NO_WEIGHT))
-        assertNull(d.items[0].advice)
+    fun `reczna zmiana zdejmuje propozycje tylko tego cwiczenia`() {
+        val zmiany = mapOf<String, (PlanItem) -> PlanItem>(
+            "serie" to { it.copy(sets = 4) },
+            "powtorzenia" to { it.withRepGoal(10) },
+            "ciezar" to { it.copy(targetKg = 61.0) },
+            "przerwa" to { it.copy(restSec = 90) },
+            "tryb" to { it.copy(progress = ProgressMode.NO_REPS) },
+            "skok" to { it.copy(stepKg = 1.15) },
+            "bez skoku" to { it.copy(stepKg = null) }
+        )
+        zmiany.forEach { (co, zmien) ->
+            val d = draft(item(1, advice = czeka).copy(stepKg = 2.5), item(2, advice = czeka))
+            d.update(zmien(d.items[0]))
+            assertNull(co, d.items[0].advice)
+            assertEquals(co, czeka, d.items[1].advice)
+            assertEquals(co, 1, d.pendingAdvice)
+        }
+    }
+
+    @Test
+    fun `zapisanie tej samej wartosci zostawia propozycje`() {
+        val d = draft(item(1, advice = czeka))
+        d.update(d.items[0].copy(sets = 3))
+        assertEquals(czeka, d.items[0].advice)
+        assertFalse(d.dirty)
+    }
+
+    @Test
+    fun `porzucenie zmian przywraca propozycje`() {
+        val d = draft(item(1, advice = czeka))
+        d.update(d.items[0].copy(targetKg = 61.0))
+        d.discard()
+        assertEquals(czeka, d.items[0].advice)
+    }
+
+    @Test
+    fun `zmiana kolejnosci zostawia propozycje`() {
+        val d = draft(item(1, advice = czeka), item(2))
+        d.move(d.items[0], up = false)
+        assertEquals(listOf(null, czeka), d.items.map { it.advice })
     }
 
     @Test
@@ -148,12 +188,5 @@ class UnitDraftTest {
             )
         )
         assertEquals(listOf(5.0, null), d.items.map { it.stepKg })
-    }
-
-    @Test
-    fun `wyczyszczenie skoku zdejmuje propozycje wiekszego ciezaru`() {
-        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)).copy(stepKg = 2.5))
-        d.update(d.items[0].copy(stepKg = null))
-        assertNull(d.items[0].advice)
     }
 }

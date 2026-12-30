@@ -303,7 +303,8 @@ internal fun ExerciseFormScreen(
 
     ScreenBackHandler(onBack = onBack)
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    // Pole skoku stoi nisko: bez pustego pasa nad klawiaturą, który zostawia imePadding.
+    Column(Modifier.fillMaxSize().aboveKeyboard()) {
         StepHeader(if (existing == null) "Nowe ćwiczenie" else "Popraw ćwiczenie", 0, 1, onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             TextLine(
@@ -345,7 +346,7 @@ internal fun ExerciseFormScreen(
             // Przy masie ciała i gumach pytanie o skok nie ma sensu.
             if (equipment?.hasOwnWeight == true) {
                 FieldLabel("Skok ciężaru")
-                StepPicker("Skok ciężaru", step) { step = it }
+                StepField(step) { step = it }
             }
 
             if (existing != null && canDelete) {

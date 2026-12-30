@@ -769,9 +769,8 @@ Blokada dotyczy **dokładania**. Zejście z ciężaru po spadku poniżej zakresu
 albo po zastoju zostaje w obu trybach częściowych - to nie progresja, tylko
 wyjście z dołka, i wyłącza je dopiero tryb „wyłączona".
 
-Propozycja czekająca przy pozycji planu znika, gdy zmiana trybu ją wyklucza
-(`stillFits`): „dołóż 2,5 kg" przy ćwiczeniu, w którym właśnie wyłączono
-dokładanie ciężaru, wyglądałoby na zignorowane ustawienie.
+Propozycja czekająca przy pozycji planu znika po zmianie trybu, tak jak po
+każdej innej ręcznej zmianie ćwiczenia (rozdział 9).
 
 ---
 
@@ -794,6 +793,12 @@ propozycje zostaja az do decyzji.
 zrobiles ostatnio, proponowana zmiana z czego na co, i powod. Plus przyciski
 Zastosuj i Pomin. Odrzucenie kasuje wpis - nowa propozycja przyjdzie po
 nastepnym treningu.
+
+**Reczna zmiana cwiczenia tez jest decyzja** (od 30.12.2026, decyzja
+uzytkownika). Zmiana serii, powtorzen, ciezaru, przerwy, trybu albo skoku
+zdejmuje propozycje tego cwiczenia: policzono ja dla poprzednich ustawien.
+Kolejnosc cwiczen niczego nie zdejmuje, a wyjscie bez zapisu przywraca
+propozycje razem z reszta.
 
 **Nad lista** sa przyciski zbiorcze: *Zastosuj wszystkie* i *Pomin wszystkie*.
 Po treningu propozycji bywa kilka i klikanie ich po kolei zniechecaloby do

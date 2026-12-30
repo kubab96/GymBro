@@ -7,21 +7,23 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -37,22 +39,33 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -62,6 +75,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import pl.gymbro.data.roundKg
 import pl.gymbro.gym.Loading
+import pl.gymbro.gym.WeightInput
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -73,7 +87,7 @@ import kotlin.math.sin
 internal enum class NumberKind {
     /** Liczba całkowita: serie, powtórzenia. */
     COUNT,
-    /** Ciężar: pełne kilogramy na łuku, końcówka w rzędzie pod nim. */
+    /** Ciężar: pełne kilogramy na łuku, dokładna liczba wpisana z klawiatury. */
     WEIGHT,
     /** Czas przerwy co 5 sekund. */
     TIME
@@ -95,13 +109,14 @@ private const val LABEL_EVERY = 4
  * da się kręcić kciukiem między seriami, a plus i minus po bokach zostają
  * na pojedynczy krok.
  *
- * Ciężar kręci się pełnymi kilogramami, a końcówkę (co 0,05 kg) wybiera się
- * w rzędzie pod łukiem. Na jednej skali co 0,05 kg droga z 40 do 60 kg miała
- * czterysta kresek; skala co skok ćwiczenia nie pozwalała za to ustawić ciężaru
- * spoza niego, a talerzyk 1,15 daje właśnie takie.
+ * Ciężar kręci się pełnymi kilogramami, a dokładny wpisuje po dotknięciu
+ * liczby; łuk oraz plus i minus zostawiają wpisaną końcówkę. Rząd przycisków
+ * z końcówkami pod łukiem zagracał arkusz. Na jednej skali co 0,05 kg droga
+ * z 40 do 60 kg miała czterysta kresek; skala co skok ćwiczenia nie pozwalała
+ * za to ustawić ciężaru spoza niego, a talerzyk 1,15 daje właśnie takie.
  *
  * @param max koniec skali; bez niego 100, a przy ciężarze 300 kg
- * @param values własna skala, już bez końcówek - tak wybiera się gramy i porcje jedzenia
+ * @param values własna skala, już bez wpisywania - tak wybiera się gramy i porcje jedzenia
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,9 +131,9 @@ internal fun NumberEntrySheet(
     onPick: (Double) -> Unit
 ) {
     // Ciężar w setnych kilograma: na ułamkach dwójkowych 36,15 nie równa się 36,15.
-    val zKoncowka = kind == NumberKind.WEIGHT && values == null
+    val wpisywany = kind == NumberKind.WEIGHT && values == null
     val setne = (initial.coerceAtLeast(0.0) * 100).roundToInt()
-    val calosc = if (zKoncowka) (setne / 100).toDouble() else initial
+    val calosc = if (wpisywany) (setne / 100).toDouble() else initial
     val scale = remember(values, kind, max) {
         values?.takeIf { it.isNotEmpty() } ?: when (kind) {
             NumberKind.TIME -> (0..120).map { it * 5.0 }
@@ -127,9 +142,7 @@ internal fun NumberEntrySheet(
             NumberKind.WEIGHT -> (0..maxOf((max ?: MAX_WEIGHT_KG).toInt(), calosc.toInt())).map { it.toDouble() }
         }
     }
-    var koncowka by remember { mutableIntStateOf(if (zKoncowka) setne % 100 else 0) }
-    // Końcówka spoza podziałki (ciężar sprzed zmiany) też ma swoje miejsce.
-    val koncowki = remember { ((0..95 step 5) + koncowka).distinct().sorted() }
+    var koncowka by remember { mutableIntStateOf(if (wpisywany) setne % 100 else 0) }
     val start = remember(scale) { scale.indices.minByOrNull { abs(scale[it] - calosc) } ?: 0 }
     val pos = remember(scale) { Animatable(start.toFloat()) }
     val index by remember(scale) {
@@ -140,10 +153,24 @@ internal fun NumberEntrySheet(
         NumberKind.WEIGHT -> { v -> Loading.fmt(v) }
         NumberKind.COUNT -> { v -> v.toInt().toString() }
     }
-    // Wybrana liczba: kreska pod znacznikiem i - przy ciężarze - końcówka.
-    val wybrane = scale[index] + koncowka / 100.0
+    // Tekst w trakcie wpisywania; null, gdy liczbę prowadzi łuk. Dopóki stoi,
+    // to on jest wyborem - łuk dojeżdża do niego klatkę później.
+    var wpis by remember { mutableStateOf<TextFieldValue?>(null) }
+    // Z końcówką: łuk na ostatniej kresce i ,15 daje 300,15 i to też ma dać się poprawić.
+    val limit = maxOf(max ?: MAX_WEIGHT_KG, calosc) + 0.99
+    val zLuku = if (wpisywany) WeightInput.join(scale[index], koncowka) else scale[index]
+    // null - wpisane coś, co nie jest ciężarem.
+    val wybrane: Double? = wpis?.let { WeightInput.of(it.text, limit).kg } ?: zLuku.takeIf { wpis == null }
     val scope = rememberCoroutineScope()
+    fun wpisz(v: TextFieldValue) {
+        wpis = v
+        WeightInput.of(v.text, limit).kg?.let { kg ->
+            koncowka = WeightInput.cents(kg)
+            scope.launch { pos.snapTo(kg.toInt().coerceIn(0, scale.lastIndex).toFloat()) }
+        }
+    }
     fun stepBy(d: Int) {
+        wpis = null
         scope.launch {
             pos.animateTo((index + d).coerceIn(0, scale.lastIndex).toFloat(), spring(stiffness = Spring.StiffnessMediumLow))
         }
@@ -157,7 +184,9 @@ internal fun NumberEntrySheet(
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp)
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                // Najpierw klawiatura: „Ustaw" ma stać nad nią, nie pod.
+                .imePadding().navigationBarsPadding().padding(bottom = 12.dp)
         ) {
             Text(
                 title,
@@ -170,19 +199,27 @@ internal fun NumberEntrySheet(
             // zasłania liczby. Plus nad liczbą, minus pod nią: w tę samą
             // stronę, w którą rośnie skala.
             Box(Modifier.fillMaxWidth().height(300.dp).padding(top = 8.dp)) {
-                ArcDial(scale, pos, fmt)
+                ArcDial(scale, pos, fmt, onGrab = { wpis = null })
                 Column(
                     Modifier.align(Alignment.CenterStart),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     StepKey(Icons.Filled.Add, "Więcej", Modifier) { stepBy(1) }
-                    Text(
-                        fmt(wybrane),
-                        fontSize = 52.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 10.dp)
-                    )
+                    if (wpisywany) {
+                        TypedNumber(
+                            shown = fmt(zLuku), typed = wpis, error = wybrane == null,
+                            onChange = ::wpisz,
+                            onDone = { if (wybrane != null) wpis = null }
+                        )
+                    } else {
+                        Text(
+                            fmt(zLuku),
+                            fontSize = 52.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 10.dp)
+                        )
+                    }
                     if (unit.isNotEmpty()) {
                         Text(
                             unit,
@@ -196,21 +233,20 @@ internal fun NumberEntrySheet(
                 }
             }
             Text(
-                "Przesuń palcem w górę lub w dół po łuku",
+                if (wpisywany) "Przesuń po łuku albo dotknij liczby, żeby ją wpisać"
+                else "Przesuń palcem w górę lub w dół po łuku",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
-            if (zKoncowka) {
-                FractionRow(koncowki, koncowka) { koncowka = it }
-            }
             Button(
                 onClick = {
-                    onPick(if (kind == NumberKind.WEIGHT) roundKg(wybrane) else wybrane)
+                    val v = wybrane ?: return@Button
+                    onPick(if (kind == NumberKind.WEIGHT) roundKg(v) else v)
                 },
                 // Zero znaczy w planie „bez ciężaru" i ma na to osobny przycisk.
-                enabled = !zKoncowka || wybrane > 0.0,
+                enabled = wybrane != null && (!wpisywany || wybrane > 0.0),
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(14.dp)
             ) { Text("Ustaw", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
@@ -221,30 +257,57 @@ internal fun NumberEntrySheet(
 /** Koniec skali ciężaru - wyżej nikt tu nie dźwiga, a dłuższa tylko się dłuży. */
 private const val MAX_WEIGHT_KG = 300.0
 
-/** Końcówki ciężaru co 0,05 kg, przewijane w bok. Otwiera się na wybranej. */
+/**
+ * Duża liczba, którą da się wpisać.
+ *
+ * Pole powstaje dopiero po dotknięciu i od razu z zaznaczoną całością: przy
+ * polu stojącym od początku dotknięcie stawiało kursor w środku liczby
+ * i starą trzeba było najpierw skasować. Kreska pod spodem mówi, że to pole.
+ */
 @Composable
-private fun FractionRow(options: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
-    val start = remember { (options.indexOf(selected) - 2).coerceAtLeast(0) }
-    LazyRow(
-        state = rememberLazyListState(start),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-    ) {
-        items(options, key = { it }) { setne ->
-            val wybrana = setne == selected
-            Text(
-                ",%02d".format(setne),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (wybrana) FontWeight.Bold else FontWeight.Normal,
-                color = if (wybrana) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .tap(RoundedCornerShape(12.dp)) { onSelect(setne) }
-                    .background(
-                        if (wybrana) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            )
+private fun TypedNumber(
+    shown: String,
+    typed: TextFieldValue?,
+    error: Boolean,
+    onChange: (TextFieldValue) -> Unit,
+    onDone: () -> Unit
+) {
+    val kreska = when {
+        error -> MaterialTheme.colorScheme.error
+        typed != null -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outline
+    }
+    val pismo = TextStyle(
+        fontSize = 52.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    )
+    val ramka = Modifier
+        .padding(top = 10.dp, bottom = 4.dp)
+        .drawBehind {
+            drawLine(kreska, Offset(0f, size.height), Offset(size.width, size.height), 2.dp.toPx())
         }
+    if (typed == null) {
+        Text(
+            shown, style = pismo, maxLines = 1,
+            modifier = Modifier
+                .tap(RoundedCornerShape(10.dp)) { onChange(TextFieldValue(shown, TextRange(0, shown.length))) }
+                .then(ramka)
+                .widthIn(min = 72.dp)
+        )
+    } else {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        BasicTextField(
+            value = typed,
+            // Sześć znaków to 300,05 - dłuższe wchodziłoby na łuk.
+            onValueChange = { if (it.text.length <= 6) onChange(it) },
+            textStyle = pismo,
+            singleLine = true,
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
+            modifier = ramka.widthIn(min = 72.dp).width(IntrinsicSize.Min).focusRequester(focus)
+        )
     }
 }
 
@@ -276,7 +339,14 @@ private fun StepKey(
  * się pasa, a ruch w bok niczego nie przestawia.
  */
 @Composable
-private fun ArcDial(scale: List<Double>, pos: Animatable<Float, *>, fmt: (Double) -> String) {
+private fun ArcDial(
+    scale: List<Double>,
+    pos: Animatable<Float, *>,
+    fmt: (Double) -> String,
+    /** Palec wziął łuk - od tej chwili on prowadzi liczbę, nie wpisany tekst. */
+    onGrab: () -> Unit
+) {
+    val grab by rememberUpdatedState(onGrab)
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val measurer = rememberTextMeasurer()
@@ -307,6 +377,7 @@ private fun ArcDial(scale: List<Double>, pos: Animatable<Float, *>, fmt: (Double
                 var target = pos.value
                 detectDragGestures(
                     onDragStart = {
+                        grab()
                         tracker.resetTracking()
                         target = pos.value
                         scope.launch { pos.stop() }

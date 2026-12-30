@@ -25,7 +25,7 @@ import pl.gymbro.gym.ProgressionAdvisor
  *
  * Propozycje progresji też idą przez szkic: „Zastosuj" zmienia liczby na
  * ekranie, a gasi propozycję w bazie dopiero zapis. Wyjście bez zapisu
- * zostawia ją do decyzji.
+ * zostawia ją do decyzji. Ręczna zmiana ćwiczenia to też decyzja - patrz [update].
  *
  * Nowe ćwiczenia dostają ujemne numery - klucz listy musi być stały, a baza
  * nada prawdziwy dopiero przy zapisie.
@@ -74,11 +74,16 @@ internal class UnitDraft(plan: Plan) {
     }
 
     fun update(updated: PlanItem) {
-        // Propozycja policzona przed zmianą trybu progresji znika razem
-        // z nim: "dołóż 2,5 kg" przy ćwiczeniu, w którym przed chwilą
-        // wyłączono dokładanie ciężaru, wyglądałoby na zignorowane ustawienie.
-        val fixed = if (ProgressionAdvisor.stillFits(updated)) updated else updated.copy(advice = null)
-        items = items.map { if (it.id == fixed.id) fixed else it }
+        // Każda ręczna zmiana zdejmuje propozycję, nie tylko ta, która ją
+        // wyklucza: policzono ją dla poprzednich ustawień, więc „20 na 21 kg"
+        // wisiało przy ćwiczeniu, w którym ktoś przed chwilą sam wpisał 21.
+        items = items.map {
+            when {
+                it.id != updated.id -> it
+                it.copy(advice = null) == updated.copy(advice = null) -> updated
+                else -> updated.copy(advice = null)
+            }
+        }
     }
 
     fun move(item: PlanItem, up: Boolean) {

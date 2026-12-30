@@ -163,7 +163,8 @@ internal fun UnitEditorScreen(
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
+    // Skok wpisuje się na dole karty - bez odstępu klawiatura przykrywała pole.
+    Column(Modifier.fillMaxSize().aboveKeyboard()) {
         header()
 
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = listState) {
@@ -561,7 +562,7 @@ private fun ExerciseCard(
             // chodzi o skok zawsze, nie tylko wtedy, gdy aplikacja coś proponuje.
             if (item.asksForStep) {
                 FieldLabel("Zwiększaj ciężar o")
-                StepPicker(item.exerciseName + " - skok", item.stepKg) { onChange(item.copy(stepKg = it)) }
+                StepField(item.stepKg) { onChange(item.copy(stepKg = it)) }
             }
 
             HorizontalDivider(

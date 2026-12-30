@@ -243,23 +243,6 @@ object ProgressionAdvisor {
         }
     }
 
-    /**
-     * Czy czekająca propozycja mieści się jeszcze w trybie progresji pozycji.
-     *
-     * Propozycje czekają przy planie do decyzji, a tryb da się zmienić
-     * w międzyczasie. Zejście z ciężaru i dołożenie serii zostają we
-     * wszystkich trybach poza wyłączonym - blokady dotyczą tylko dokładania
-     * ciężaru i powtórzeń.
-     */
-    fun stillFits(item: PlanItem): Boolean {
-        val a = item.advice ?: return true
-        return when (a.kind) {
-            Kind.WEIGHT_UP.name -> item.raisesWeight
-            Kind.REPS_UP.name, Kind.REPS_GOAL.name -> item.progress.reps
-            else -> item.progress != ProgressMode.OFF
-        }
-    }
-
     // ---- Ciężar -----------------------------------------------------------
 
     /**

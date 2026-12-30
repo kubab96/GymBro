@@ -483,7 +483,6 @@ class ProgressionAdvisorTest {
     fun `seria mniej po przyjeciu zmienia plan`() {
         val po = ProgressionAdvisor.applyTo(item().copy(advice = StoredAdvice(kind = "SET_DOWN", sets = 3)))
         assertEquals(3, po.sets)
-        assertTrue(ProgressionAdvisor.stillFits(item(progress = ProgressMode.NO_WEIGHT).copy(advice = StoredAdvice(kind = "SET_DOWN", sets = 3))))
     }
 
     // ---- Kiedy milczymy ---------------------------------------------------
@@ -645,25 +644,6 @@ class ProgressionAdvisorTest {
         assertEquals(ProgressionAdvisor.Kind.REPS_GOAL, a?.kind)
         assertEquals(11, a?.repsTo)
         assertTrue(a!!.reason, !a.reason.contains("Ciężar pójdzie"))
-    }
-
-    @Test
-    fun `propozycja sprzed zmiany trybu przestaje pasowac`() {
-        fun czeka(rodzaj: ProgressionAdvisor.Kind, tryb: ProgressMode) =
-            ProgressionAdvisor.stillFits(
-                item(progress = tryb).copy(advice = StoredAdvice(kind = rodzaj.name))
-            )
-        assertTrue("bez skoku nie ma juz o ile podniesc", !ProgressionAdvisor.stillFits(
-            item(step = null).copy(advice = StoredAdvice(kind = ProgressionAdvisor.Kind.WEIGHT_UP.name))
-        ))
-        assertTrue(!czeka(ProgressionAdvisor.Kind.WEIGHT_UP, ProgressMode.NO_WEIGHT))
-        assertTrue(czeka(ProgressionAdvisor.Kind.WEIGHT_UP, ProgressMode.NO_REPS))
-        assertTrue(!czeka(ProgressionAdvisor.Kind.REPS_UP, ProgressMode.NO_REPS))
-        assertTrue(czeka(ProgressionAdvisor.Kind.REPS_UP, ProgressMode.NO_WEIGHT))
-        assertTrue(czeka(ProgressionAdvisor.Kind.WEIGHT_DOWN, ProgressMode.NO_WEIGHT))
-        assertTrue(!czeka(ProgressionAdvisor.Kind.WEIGHT_DOWN, ProgressMode.OFF))
-        assertTrue("bez propozycji nie ma czego kasowac",
-            ProgressionAdvisor.stillFits(item(progress = ProgressMode.OFF)))
     }
 
     @Test
