@@ -248,6 +248,15 @@ async function main() {
 
   apng(klatki, opoznienia, path.join(outDir, 'zegarek-demo.png'))
   console.log('-> ' + path.join(outDir, 'zegarek-demo.png'))
+
+  // Reczny wybor ciezaru - osobno, bo w pokazie treningu nie ma dla niego miejsca.
+  page.showView(h.VIEW.EDIT)
+  shoot(frameHtml(), path.join(outDir, 'zegarek-edycja.png'))
+  h.jump(1000)
+  page.w.wValue.onClick({})
+  page.ustawKolko('kg', 36)
+  page.ustawKolko('ul', 3)
+  shoot(frameHtml(), path.join(outDir, 'zegarek-ciezar.png'))
 }
 
 main().catch((e) => {

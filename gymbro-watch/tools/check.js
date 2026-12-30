@@ -966,7 +966,8 @@ const GRUPY = {
   6: ['heartLabel', 'heartValue', 'heartIcon', 'heartUnit', 'heartAxis',
     'heartAxisL', 'heartAxisR', 'heartRange'],
   8: ['logTitle', 'logSub', 'logHint'],
-  10: ['tonTitle', 'tonSub', 'tonBack']
+  10: ['tonTitle', 'tonSub', 'tonBack'],
+  11: ['wagaTytul', 'wagaTlo', 'wagaPrzecinek', 'wagaOk']
 }
 
 // Poprawka serii i pytanie o jej skasowanie - nigdy razem.
@@ -1048,6 +1049,7 @@ function ekranCzysty(page) {
       if (x.visible) bledy.push('wiersz cwiczen ' + i + ' widoczny na ' + nazwa(widok))
     })
   }
+  tylkoNa(w.wagaKolka, 11, 'kolko ciezaru')
   tylkoNa(w.heartZones, 6, 'strefa tetna')
   tylkoNa(w.logHead, 8, 'naglowek dziennika')
   // Komorki i kreski wierszy stoja razem ze swoim wierszem, nigdy bez niego.
@@ -1088,10 +1090,10 @@ function komorki(page, row) {
 
 const VIEW = {
   SETS: 0, EDIT: 1, DONE: 2, CONTROL: 3, START: 4, STATS: 5, HEART: 6,
-  LOG: 8, FIX: 9, TONS: 10
+  LOG: 8, FIX: 9, TONS: 10, WEIGHT: 11
 }
 const NAZWA = ['serie', 'edycja', 'podsumowanie', 'sterowanie', 'wybor', 'czas',
-  'tetno', 'braki', 'dziennik', 'poprawka', 'tonaz']
+  'tetno', 'braki', 'dziennik', 'poprawka', 'tonaz', 'ciezar']
 const nazwa = (v) => NAZWA[v] || ('?' + v)
 
 // ---- Scenariusze ----------------------------------------------------------
@@ -1845,11 +1847,198 @@ async function main() {
   page.stepWeight(-1)
   page.stepWeight(-1)
   ok('minus wraca do poczatku', page.state.weight === 35, String(page.state.weight))
+  phone.setKrok(2.5)
+  page.state.editedFor = null
+  await page.send('STATE', {}, false)
+  await flush(); await flush()
+  page.state.weight = 5
+  page.stepWeight(-1)
+  page.stepWeight(-1)
+  ok('minus nie schodzi do zera kilogramow', page.state.weight === 2.5, String(page.state.weight))
+
+  section('Reczny wybor ciezaru')
+  // Palec na kolku: polozenie, ruch i podniesienie, z prawdziwymi zdarzeniami.
+  const ciagnij = (widget, dy, dx, bezRuchu) => {
+    const e = widget.sluchacze
+    e.CLICK_DOWN({ x: 160, y: 200 })
+    if (!bezRuchu) {
+      e.MOVE({ x: 160 + (dx || 0) / 2, y: 200 + dy / 2 })
+      e.MOVE({ x: 160 + (dx || 0), y: 200 + dy })
+      e.CLICK_UP({ x: 160 + (dx || 0), y: 200 + dy })
+    }
+    jump(1000)
+  }
+  const ustaw = (kg, ul) => {
+    page.state.wybor.kg = kg
+    page.state.wybor.ul = ul
+    page.state.wybor.ruszone = true
+    page.paintCiezar()
+  }
+  page.state.weight = 35
+  // Bez sladu po plusie z poprzedniej sekcji - inaczej to on trzymalby ciezar.
+  page.state.editedFor = null
+  page.showView(VIEW.EDIT)
+  jump(1000)
+  page.w.wValue.onClick({})
+  ok('dotkniecie liczby otwiera wybor na biezacym ciezarze', page.state.view === VIEW.WEIGHT &&
+    page.w.wagaKg.teraz.attrs.text === '35' && page.w.wagaUl.teraz.attrs.text === '00',
+    page.w.wagaKg && page.w.wagaKg.teraz.attrs.text + ',' + page.w.wagaUl.teraz.attrs.text)
+  ok('ekran wyboru czysty', ekranCzysty(page).length === 0, ekranCzysty(page).join('; '))
+  jump(1000)
+  page.w.wagaKg.wyzej.onClick({})
+  ciagnij(page.w.wagaUl.teraz, 24 * 3)
+  ok('sasiednia liczba i ruch palca', page.w.wagaKg.teraz.attrs.text === '36' &&
+    page.w.wagaUl.teraz.attrs.text === '15',
+    page.w.wagaKg.teraz.attrs.text + ',' + page.w.wagaUl.teraz.attrs.text)
+  handlers.gesture(GESTURE_LEFT)
+  ok('gest w lewo nic nie robi', page.state.view === VIEW.WEIGHT, nazwa(page.state.view))
+  page.w.wagaOk.onClick()
+  ok('OK wraca do edycji z nowym ciezarem', page.state.view === VIEW.EDIT && page.state.weight === 36.15 &&
+    page.w.wValue.attrs.text === '36.15', nazwa(page.state.view) + ' ' + page.state.weight)
+  phone.setKrok(2.5)
+  await page.send('STATE', {}, false)
+  await flush(); await flush()
+  ok('stan od telefonu nie cofa recznego ciezaru', page.state.weight === 36.15, String(page.state.weight))
+  page.stepWeight(1)
+  ok('plus po recznym ciezarze idzie o skok', page.state.weight === 38.65, String(page.state.weight))
+  page.state.weight = 36.15
+  {
+    const idTeraz = page.current().id
+    const ileBylo = page.logRows().length
+    page.state.phase = 'set'
+    phone.setGlucha(true)
+    page.saveSet()
+    await flush(); await flush()
+    const set = page.state.outbox.filter((x) => x.m === 'SET').slice(-1)[0]
+    ok('reczny ciezar: 36,15 idzie do serii', !!set && set.p.weight === 36.15, JSON.stringify(set && set.p))
+    ok('reczny ciezar czeka w kolejce', page.czeka() > 0 &&
+      page.nakladka().ex[idTeraz].entries.slice(-1)[0].weight === 36.15)
+    phone.setGlucha(false)
+    for (let i = 0; i < 6 && page.czeka() > 0; i++) await cisza()
+    ok('i dojezdza po powrocie telefonu', page.czeka() === 0 &&
+      page.nakladka().ex[idTeraz].entries.slice(-1)[0].weight === 36.15, 'czeka ' + page.czeka())
+    ok('jedna seria, nie dwie', page.nakladka().ex[idTeraz].entries.length === ileBylo + 1)
+    // Poprawka tej samej serii.
+    page.state.index = page.state.data.exercises.findIndex((e) => e.id === idTeraz)
+    page.showView(VIEW.LOG)
+    page.state.logAt = 0
+    page.openFix(0)
+    const nastepna = page.state.weight
+    const trzymana = page.state.editedFor
+    page.w.fixWValue.onClick({})
+    ok('w poprawce liczba otwiera ten sam wybor', page.state.view === VIEW.WEIGHT, nazwa(page.state.view))
+    ustaw(41, 1)
+    page.w.wagaOk.onClick()
+    ok('reczny ciezar w poprawce nie rusza nastepnej serii', page.state.view === VIEW.FIX &&
+      page.state.fix.weight === 41.05 && page.state.weight === nastepna && page.state.editedFor === trzymana,
+      JSON.stringify(page.state.fix) + ' ' + page.state.weight)
+    const inne = JSON.stringify(page.logRows().slice(1).map((x) => x.weight))
+    page.saveFix()
+    ok('ZAPISZ zmienia tylko te serie', page.logRows()[0].weight === 41.05 &&
+      JSON.stringify(page.logRows().slice(1).map((x) => x.weight)) === inne, JSON.stringify(page.logRows()))
+    for (let i = 0; i < 6 && page.czeka() > 0; i++) await cisza()
+  }
+  const otworz = (kg) => {
+    page.state.weight = kg
+    page.showView(VIEW.EDIT)
+    jump(1000)
+    page.w.wValue.onClick({})
+    jump(1000)
+  }
+  otworz(35)
+  ustaw(50, 0)
+  handlers.gesture(GESTURE_RIGHT)
+  ok('wyjscie gestem zostawia ciezar', page.state.view === VIEW.EDIT && page.state.weight === 35,
+    nazwa(page.state.view) + ' ' + page.state.weight)
+  otworz(35)
+  ciagnij(page.w.wagaKg.teraz, 4, 80)
+  ok('ruch w bok zaczety na liczbie tez wychodzi', page.state.view === VIEW.EDIT && page.state.weight === 35,
+    nazwa(page.state.view) + ' ' + page.state.weight)
+  otworz(35)
+  ciagnij(page.w.wagaKg.teraz, 240)
+  ok('dlugi ruch idzie szybciej', page.state.wybor.kg === 35 + 22, String(page.state.wybor.kg))
+  {
+    const e = page.w.wagaKg.teraz.sluchacze
+    e.CLICK_DOWN({ x: 160, y: 200 }); e.MOVE({ x: 160, y: 152 }); e.CLICK_UP({ x: 160, y: 152 })
+    handlers.gesture(GESTURE_UP)
+    ok('gest systemu po ruchu nie liczy sie drugi raz', page.state.wybor.kg === 55, String(page.state.wybor.kg))
+    jump(1000)
+  }
+  ciagnij(page.w.wagaKg.teraz, 0, 0, true)
+  handlers.gesture(GESTURE_DOWN)
+  ok('gdy ruch nie dochodzi, dziala sam gest', page.state.wybor.kg === 60, String(page.state.wybor.kg))
+  jump(1000)
+  // Dotkniecie z podniesieniem palca, ale bez ruchu: tak wyglada przesuniecie,
+  // ktorego system nie pokazal kolku. Za nim idzie gest.
+  const stuk = (widget) => {
+    widget.sluchacze.CLICK_DOWN({ x: 160, y: 120 })
+    widget.sluchacze.CLICK_UP({})
+  }
+  ustaw(35, 0)
+  stuk(page.w.wagaKg.wyzej)
+  ok('dotkniecie sasiedniej liczby dziala od razu', page.state.wybor.kg === 36, String(page.state.wybor.kg))
+  handlers.gesture(GESTURE_DOWN)
+  ok('gest po dotknieciu nie dolicza go drugi raz', page.state.wybor.kg === 40, String(page.state.wybor.kg))
+  jump(1000)
+  ustaw(35, 0)
+  stuk(page.w.wagaKg.nizej)
+  handlers.gesture(GESTURE_UP)
+  ok('w dol tak samo', page.state.wybor.kg === 30, String(page.state.wybor.kg))
+  jump(1000)
+  ustaw(35, 0)
+  stuk(page.w.wagaKg.wyzej)
+  jump(5000)
+  handlers.gesture(GESTURE_UP)
+  ok('gest obok kolka niczego nie rusza', page.state.wybor.kg === 36, String(page.state.wybor.kg))
+  ciagnij(page.w.wagaKg.teraz, 0, 0, true)
+  jump(5000)
+  handlers.gesture(GESTURE_UP)
+  ok('stare polozenie palca tez nie', page.state.wybor.kg === 36, String(page.state.wybor.kg))
+  jump(1000)
+  {
+    const e = page.w.wagaKg.wyzej.sluchacze
+    ustaw(35, 0)
+    e.CLICK_DOWN({ x: 160, y: 120 })
+    e.MOVE({ x: 160, y: 150 })
+    e.MOVE_OUT({ x: 160, y: 156 })
+    e.MOVE({ x: 160, y: 192 })
+    e.CLICK_UP({ x: 160, y: 192 })
+    ok('ruch z sasiedniej liczby nie urywa sie na jej brzegu', page.state.wybor.kg === 38, String(page.state.wybor.kg))
+    jump(1000)
+  }
+  ustaw(0, 0)
+  page.w.wagaOk.onClick()
+  ok('zera nie da sie zatwierdzic', page.state.view === VIEW.WEIGHT, nazwa(page.state.view))
+  ciagnij(page.w.wagaKg.teraz, -200)
+  ok('ponizej zera kolko nie schodzi', page.state.wybor.kg === 0, String(page.state.wybor.kg))
+  ustaw(0, 0)
+  page.w.wagaUl.nizej.onClick({})
+  ok('koncowka chodzi w kolo i nie rusza kilogramow', page.state.wybor.kg === 0 && page.state.wybor.ul === 19,
+    JSON.stringify(page.state.wybor))
+  ustaw(42, 0)
+  {
+    const kolejka = page.czeka()
+    handlers.key(KEY_SHORTCUT, KEY_EVENT_CLICK)
+    ok('przycisk z boku to OK, a nie zapis serii', page.state.view === VIEW.EDIT &&
+      page.state.weight === 42 && page.czeka() === kolejka, nazwa(page.state.view) + ' ' + page.state.weight)
+  }
+  otworz(36.12)
+  page.w.wagaOk.onClick()
+  ok('nieruszony ciezar zostaje co do grama', page.state.weight === 36.12, String(page.state.weight))
+  {
+    const ex = page.current()
+    ex.hasWeight = false
+    otworz(20)
+    ok('cwiczenie bez ciezaru nie otwiera wyboru', page.state.view === VIEW.EDIT, nazwa(page.state.view))
+    ex.hasWeight = true
+  }
+  page.state.editedFor = null
+  page.showView(VIEW.SETS)
   phone.setKrok(null)
   phone.setDrabinka(null)
 
   section('Stos z talerzykiem: za koncem listy ciezar zostaje na plytach')
-  // Tak liste sklada GearWeights.window: talerzyk 1,15 w srodku, a na obu
+  // Tak liste skladal telefon sprzed SPEC-013: talerzyk 1,15 w srodku, a na obu
   // koncach dwa sasiednie progi samego stosu. Z talerzykiem na koncu zegarek
   // szedlby dalej po 1,35 kg i kazdy nastepny ciezar wypadal obok plyty.
   const naListe = async (progi, twarda) => {
@@ -2251,6 +2440,9 @@ async function main() {
       page.applyVisibility()
       const pola = page.visibleButtons().concat(page.state.view === VIEW.LOG
         ? page.w.logRows.filter((r) => r.visible) : [])
+        .concat(page.state.view === VIEW.WEIGHT ? page.w.wagaKolka : [])
+        .concat(page.state.view === VIEW.EDIT ? [page.w.wValue] : [])
+        .concat(page.state.view === VIEW.FIX ? [page.w.fixWValue] : [])
       pola.forEach((b) => {
         const a = b.attrs
         if (Math.min(a.w, a.h) < 50) male.push(k + ' ' + (a.text || '') + ' ' + a.w + 'x' + a.h)

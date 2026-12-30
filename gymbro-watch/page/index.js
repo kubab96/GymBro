@@ -60,6 +60,22 @@ const VIEW_FIX = 9
 // w jedną stronę trafiał raz na kilka prób: w karuzeli palec w górę
 // prowadzi niżej, a tutaj lista leżała pod gestem odwrotnym.
 const VIEW_TONS = 10
+// Reczny wybor ciezaru: dotkniecie liczby na edycji i w poprawce serii.
+const VIEW_WEIGHT = 11
+
+// Kolka wyboru ciezaru. Koncowka co 0,05 kg, czyli dwadziescia na kilogram.
+const KOLKO_MAX_KG = 300
+const KOLKO_ULAMKI = 20
+// Tyle pikseli palca na jedna wartosc.
+const KOLKO_PX = 24
+// Dalej niz tyle wartosci jednym ruchem kilogramy ida trzy razy szybciej -
+// inaczej z 35 na 80 kg to piec ruchow przez cala tarcze.
+const KOLKO_WOLNO = 4
+const KOLKO_SZYBKO = 3
+// Gest od systemu, gdy ruch palca do kolka nie doszedl.
+const KOLKO_GEST = 5
+// Tyle po polozeniu palca gest od systemu moze jeszcze nalezec do tego ruchu.
+const KOLKO_DOTYK_MS = 1500
 
 /**
  * Dziennik serii: wiersze są przyciskami, więc trafia w nie kciuk.
@@ -149,6 +165,7 @@ const BUDOWA = {
   [VIEW_DONE]: 'budujPodsumowanie',
   [VIEW_LOG]: 'budujDziennik',
   [VIEW_FIX]: 'budujPoprawke',
+  [VIEW_WEIGHT]: 'budujCiezar',
   [VIEW_TONS]: 'budujTonaz',
   [VIEW_CONTROL]: 'budujSterowanie',
   [VIEW_START]: 'budujStart'
@@ -233,7 +250,7 @@ const NAZWY_WIDOKOW = {
   [VIEW_SETS]: 'serie', [VIEW_EDIT]: 'edycja', [VIEW_DONE]: 'podsumowanie',
   [VIEW_CONTROL]: 'sterowanie', [VIEW_START]: 'wybór', [VIEW_STATS]: 'czas',
   [VIEW_HEART]: 'tętno', [VIEW_LOG]: 'dziennik', [VIEW_FIX]: 'poprawka',
-  [VIEW_TONS]: 'ćwiczenia'
+  [VIEW_TONS]: 'ćwiczenia', [VIEW_WEIGHT]: 'ciężar'
 }
 
 const REQUEST_TIMEOUT_MS = 8000
@@ -1211,6 +1228,11 @@ Page({
         // do dziennika dało się wejść, bo wejście wychodzi z ekranu serii,
         // ale wyjścia już nikt nie sprawdzał i ekran był pułapką.
         if (!this.state.message) {
+          if (view === VIEW_WEIGHT) {
+            if (event === GESTURE_RIGHT) this.zamknijCiezar()
+            else if (event !== GESTURE_LEFT) this.gestKolka(event)
+            return true
+          }
           if (event === GESTURE_UP && view === VIEW_LOG) {
             this.showView(VIEW_SETS)
             return true
@@ -1875,6 +1897,7 @@ Page({
       case VIEW_FIX: return this.state.fixConfirm ? [w.delNo, w.delYes]
         : [w.fixWMinus, w.fixWPlus, w.fixRMinus, w.fixRPlus]
           .concat(w.fixRirRow).concat([w.fixSave, w.fixDelete])
+      case VIEW_WEIGHT: return [w.wagaOk]
       case VIEW_CONTROL: return [w.ctrlPause, w.ctrlEnd]
       case VIEW_START: return w.units.slice(0, (this.state.units || []).length)
       default: return []
@@ -2150,6 +2173,7 @@ Page({
     w.wMinus = kw.minus
     w.wValue = kw.value
     w.wPlus = kw.plus
+    this.sledzPalec(w.wValue, () => this.otworzCiezar(VIEW_EDIT))
     w.editCardR = kr.card
     w.rLabel = kr.label
     w.rMinus = kr.minus
@@ -2161,6 +2185,38 @@ Page({
     // Bez przycisków od serii. Dokładanie serii robi się na ekranie ćwiczenia,
     // a kasowanie - w poprawce konkretnej serii, gdzie widać, którą się rusza.
     // Tutaj ustawia się ciężar i powtórzenia, i tyle.
+  },
+
+  /**
+   * Reczny wybor ciezaru: kilogramy i koncowka, dwa kolka pod palcem.
+   *
+   * Kolka sa wlasne, nie systemowy WIDGET_PICKER: jego opis nie mowi, kiedy
+   * wartosc jest zatwierdzona, jak go zamknac ani co robi z gestami.
+   *
+   * Wieksze liczby u gory, jak na telefonie - palec w dol je sciaga.
+   */
+  budujCiezar(w) {
+    w.wagaTytul = this.text(120, 48, 240, 26, 17, ACCENT, hmUI.text_style.NONE)
+    w.wagaTlo = this.rect(84, 158, 312, 84, 30, CARD_COLOR)
+    w.wagaKolka = []
+    const kolko = (co, x) => {
+      // Srodek ma pole na cala wysokosc kolka: ruch zaczety na liczbie nie
+      // moze sie urwac po wyjsciu z niej. Sasiednie liczby leza nad nim
+      // i dotkniete przestawiaja o jedna wartosc.
+      const teraz = this.text(x, 90, 140, 220, 58, FG, hmUI.text_style.NONE)
+      const wyzej = this.text(x, 90, 140, 64, 32, DIM, hmUI.text_style.NONE)
+      const nizej = this.text(x, 246, 140, 64, 32, DIM, hmUI.text_style.NONE)
+      this.sledzKolko(teraz, co, 0)
+      this.sledzKolko(wyzej, co, 1)
+      this.sledzKolko(nizej, co, -1)
+      w.wagaKolka.push(teraz, wyzej, nizej)
+      return { teraz: teraz, wyzej: wyzej, nizej: nizej }
+    }
+    w.wagaKg = kolko('kg', 90)
+    w.wagaUl = kolko('ul', 250)
+    w.wagaPrzecinek = this.text(230, 168, 20, 64, 50, FG, hmUI.text_style.NONE)
+    this.setText(w.wagaPrzecinek, ',')
+    w.wagaOk = this.button(140, 334, 200, 72, 30, 'OK', GREEN, () => this.zatwierdzCiezar())
   },
 
   budujPodsumowanie(w) {
@@ -2253,6 +2309,7 @@ Page({
     w.fixWPlus = kolW.plus
     w.fixWValue = kolW.value
     w.fixWLabel = kolW.label
+    this.sledzPalec(w.fixWValue, () => this.otworzCiezar(VIEW_FIX))
     w.fixWMinus = kolW.minus
     w.fixRPlus = kolR.plus
     w.fixRValue = kolR.value
@@ -2495,6 +2552,9 @@ Page({
     ;[w.doneTitle, w.doneTime, w.doneSets, w.doneSetsL, w.doneSplit, w.doneKcal, w.doneKcalL,
       w.doneSkip, w.doneBtn, w.doneBack, w.doneHint, w.doneHandle]
       .forEach((x) => this.setVisible(x, done))
+    const waga = !hide && view === VIEW_WEIGHT
+    ;[w.wagaTytul, w.wagaTlo, w.wagaPrzecinek, w.wagaOk].concat(lista(w.wagaKolka))
+      .forEach((x) => this.setVisible(x, waga))
     const log = !hide && view === VIEW_LOG
     const fix = !hide && view === VIEW_FIX
     // Pytanie o skasowanie serii zasłania poprawkę.
@@ -3139,6 +3199,7 @@ Page({
       case VIEW_HEART: this.paintHeart(); break
       case VIEW_LOG: this.paintLog(); break
       case VIEW_FIX: this.paintFix(); break
+      case VIEW_WEIGHT: this.paintCiezar(); break
       case VIEW_TONS: this.paintTons(); break
     }
   },
@@ -3885,10 +3946,9 @@ Page({
       fix.reps = v
     } else {
       if (!ex.hasWeight) return
-      // Ta sama drabinka co przy zapisie - poprawka nie może wprowadzić
-      // ciężaru, którego nie da się złożyć z talerzy. Bez ruszania ciężaru
-      // na nastepna serie: szlo to dotad przez ten sam przycisk co edycja,
-      // wiec poprawka starej serii przestawiala tez propozycje na nowa.
+      // Bez ruszania ciezaru na nastepna serie: szlo to dotad przez ten sam
+      // przycisk co edycja, wiec poprawka starej serii przestawiala tez
+      // propozycje na nowa.
       const nowa = this.krokCiezaru(ex, fix.weight, dir)
       if (nowa === null) return
       fix.weight = nowa
@@ -4099,6 +4159,12 @@ Page({
       else this.saveFix()
       return
     }
+    // Klawisz przy wyborze ciezaru to OK - bez tego spadal na [press]
+    // i zapisywal serie ze starym ciezarem.
+    if (view === VIEW_WEIGHT) {
+      this.zatwierdzCiezar()
+      return
+    }
     if (view === VIEW_LOG) {
       this.showView(VIEW_SETS)
       return
@@ -4289,7 +4355,7 @@ Page({
    *
    * Pytanie telefonu o następną możliwą wartość przy każdym naciśnięciu
    * oznaczało czekanie na Bluetooth. Telefon przysyła teraz krok razem ze
-   * stanem, a przy zapisie i tak przycina wynik do tego, co da się złożyć.
+   * stanem i zapisuje ciężar tak, jak przyszedł.
    */
   stepWeight(dir) {
     const ex = this.current()
@@ -4301,19 +4367,183 @@ Page({
     this.paintEdit()
   },
 
+  // ---- Reczny wybor ciezaru ----------------------------------------------
+
+  /** Dotkniecie liczby na edycji ([VIEW_EDIT]) albo w poprawce ([VIEW_FIX]). */
+  otworzCiezar(skad) {
+    const ex = this.current()
+    if (!ex || !ex.hasWeight || this.zakryte() || this.state.view !== skad) return
+    const fix = skad === VIEW_FIX ? this.state.fix : null
+    if (skad === VIEW_FIX && (!fix || this.state.fixConfirm)) return
+    const waga = Number(fix ? fix.weight : this.state.weight) || 0
+    const ile = Math.round(waga * KOLKO_ULAMKI)
+    this.state.wybor = {
+      skad: skad, exId: ex.id, kg: Math.floor(ile / KOLKO_ULAMKI), ul: ile % KOLKO_ULAMKI, ruszone: false
+    }
+    this.kolko = null
+    this.showView(VIEW_WEIGHT)
+  },
+
+  /** Powrot tam, skad przyszlo, bez zmiany ciezaru. */
+  zamknijCiezar() {
+    const s = this.state.wybor
+    this.state.wybor = null
+    this.kolko = null
+    this.showView(s ? s.skad : VIEW_SETS)
+  },
+
+  /** OK. Dalej ta sama droga co po plusie, wiec kolejka i telefon bez zmian. */
+  zatwierdzCiezar() {
+    const s = this.state.wybor
+    const ex = this.current()
+    // Cwiczenie moglo sie zmienic pod spodem - ciezar nalezal do tamtego.
+    if (!s || !ex || ex.id !== s.exId) { this.zamknijCiezar(); return }
+    const waga = Math.round((s.kg + s.ul / KOLKO_ULAMKI) * 100) / 100
+    if (waga <= 0) return
+    // Nieruszony zostaje co do grama: 36,12 nie ma swojego miejsca na kolku.
+    if (s.ruszone) {
+      if (s.skad === VIEW_FIX) {
+        if (this.state.fix) this.state.fix.weight = waga
+      } else {
+        this.state.weight = waga
+        this.state.editedFor = ex.id
+      }
+    }
+    this.zamknijCiezar()
+  },
+
+  paintCiezar() {
+    const w = this.w
+    const s = this.state.wybor
+    const ex = this.current()
+    if (!w.wagaOk || !s || !ex) return
+    const ul = (n) => {
+      const setne = ((n + KOLKO_ULAMKI) % KOLKO_ULAMKI) * 5
+      return (setne < 10 ? '0' : '') + setne
+    }
+    this.setText(w.wagaTytul, 'CIĘŻAR · ' + this.jednostkaKg(ex).toUpperCase())
+    this.setText(w.wagaKg.teraz, String(s.kg))
+    this.setText(w.wagaKg.wyzej, s.kg < this.kolkoMax(s) ? String(s.kg + 1) : '')
+    this.setText(w.wagaKg.nizej, s.kg > 0 ? String(s.kg - 1) : '')
+    this.setText(w.wagaUl.teraz, ul(s.ul))
+    this.setText(w.wagaUl.wyzej, ul(s.ul + 1))
+    this.setText(w.wagaUl.nizej, ul(s.ul - 1))
+    // Zera nie da sie zatwierdzic - widac to po przycisku.
+    this.setBtn(w.wagaOk, { normal_color: s.kg + s.ul > 0 ? GREEN : SIDE_COLOR })
+  },
+
+  /** Ciezszy niz skala juz stoi - nie scinamy go przy pierwszym ruchu. */
+  kolkoMax(s) {
+    return Math.max(KOLKO_MAX_KG, s.kg)
+  },
+
+  /** Kolko na podana wartosc; koncowka chodzi w kolo i kilogramow nie rusza. */
+  ustawKolko(co, ile) {
+    const s = this.state.wybor
+    if (!s) return
+    const n = co === 'kg'
+      ? Math.max(0, Math.min(this.kolkoMax(s), ile))
+      : ((ile % KOLKO_ULAMKI) + KOLKO_ULAMKI) % KOLKO_ULAMKI
+    if (n === s[co]) return
+    s[co] = n
+    s.ruszone = true
+    this.paintCiezar()
+  },
+
   /**
-   * Nastepny ciezar od podanego, po progach, ktore naprawde istnieja na tej
-   * silowni. Zwraca null, gdy dalej nie ma czego zalozyc albo zdjac.
+   * Palec na kolku. Osobno od [sledzPalec], bo tam ruch jest gestem, a tu
+   * ma ciagnac liczby pod palcem. Ruch w bok zostaje gestem - wyjsciem.
+   */
+  sledzKolko(widget, co, krok) {
+    if (typeof widget.addEventListener !== 'function' || !hmUI.event) return
+    const ev = hmUI.event
+    const na = (zdarzenie, fn) => {
+      if (zdarzenie) widget.addEventListener(zdarzenie, (info) => this.pilnuj('kolko', () => fn(info)))
+    }
+    na(ev.CLICK_DOWN, (info) => {
+      this.dotyk()
+      const s = this.state.wybor
+      this.kolko = {
+        co: co, x0: info && info.x, y0: info && info.y, od: s ? s[co] : 0, czas: Date.now(), kier: null
+      }
+    })
+    na(ev.MOVE, (info) => this.ruchKolka(info))
+    // Wyjscie z pola konczy tylko ruch w bok. W pionie palec schodzi z malej
+    // sasiedniej liczby po dwoch wartosciach, a ciagnie dalej.
+    na(ev.MOVE_OUT, (info) => {
+      this.ruchKolka(info)
+      if (this.kolko && this.kolko.kier === 'bok') this.koniecKolka()
+    })
+    na(ev.CLICK_UP, (info) => {
+      this.ruchKolka(info)
+      if (this.koniecKolka()) return
+      if (this.kolko) this.kolko.puszczony = Date.now()
+      if (!krok || this.poGescie()) return
+      this.dotyk()
+      const s = this.state.wybor
+      if (s && this.state.view === VIEW_WEIGHT) this.ustawKolko(co, s[co] + krok)
+    })
+  },
+
+  ruchKolka(info) {
+    const k = this.kolko
+    if (!k || k.puszczony || !info || typeof info.y !== 'number' || typeof k.y0 !== 'number') return
+    if (this.state.view !== VIEW_WEIGHT || this.zakryte()) return
+    const dx = info.x - k.x0
+    const dy = info.y - k.y0
+    if (!k.kier) {
+      if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy)) k.kier = 'bok'
+      else if (Math.abs(dy) >= KOLKO_PX) k.kier = 'pion'
+      else return
+      k.wPrawo = dx > 0
+    }
+    if (k.kier !== 'pion') return
+    this.dotyk()
+    let ile = Math.abs(dy) / KOLKO_PX
+    if (k.co === 'kg' && ile > KOLKO_WOLNO) ile = KOLKO_WOLNO + (ile - KOLKO_WOLNO) * KOLKO_SZYBKO
+    this.ustawKolko(k.co, k.od + (dy > 0 ? 1 : -1) * Math.floor(ile))
+  },
+
+  /** Palec puscil kolko: true, gdy to byl ruch, a nie dotkniecie. */
+  koniecKolka() {
+    const k = this.kolko
+    if (!k || !k.kier) return false
+    this.kolko = null
+    // System odda ten sam ruch jako gest - patrz [gestKolka].
+    this.zjazd = Date.now()
+    if (k.kier === 'bok') this.gestSystemowy(k.wPrawo ? GESTURE_RIGHT : GESTURE_LEFT, 'palec')
+    return true
+  },
+
+  /**
+   * Gest w pionie od systemu. Zwykle to koniec ruchu, ktory kolko juz
+   * policzylo. Gdy ruch do niego nie doszedl, przesuwa o kilka wartosci -
+   * od tej, na ktorej palec stanal: ten sam ruch zdazyl juz zadzialac jako
+   * dotkniecie sasiedniej liczby i wychodzilo szesc zamiast pieciu.
+   * Gest bez swiezego dotkniecia kolka zaczal sie obok i niczego nie rusza.
+   */
+  gestKolka(event) {
+    const k = this.kolko
+    const s = this.state.wybor
+    if (!s || !k || k.kier || this.poGescie()) return
+    this.kolko = null
+    const teraz = Date.now()
+    if (k.puszczony ? teraz - k.puszczony > GEST_DEDUP_MS : teraz - k.czas > KOLKO_DOTYK_MS) return
+    this.zjazd = teraz
+    this.ustawKolko(k.co, k.od + (event === GESTURE_DOWN ? KOLKO_GEST : -KOLKO_GEST))
+  },
+
+  /**
+   * Nastepny ciezar od podanego: o skok ustawiony przy cwiczeniu w planie.
+   * Zwraca null, gdy nizej juz nie ma nic - zero kilogramow to nie ciezar.
    *
-   * Dodawanie stalego kroku policzonego raz ladowalo pomiedzy progami -
-   * przy hantlach nie dawalo sie ustawic okraglych dwudziestu kilogramow,
-   * choc taki hantel stoi na stojaku.
+   * Drabinke progow przysyla juz tylko starszy telefon.
    */
   krokCiezaru(ex, waga, dir) {
     const drabinka = ex.ladder
     if (!drabinka || !drabinka.length) {
       const next = waga + dir * (ex.step || 2.5)
-      if (next < 0) return null
+      if (next <= 0) return null
       return Math.round(next * 100) / 100
     }
 
