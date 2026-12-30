@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-015 |
 | Data | 2026-12-30 |
-| Status | in-progress |
+| Status | done |
 | Obszar | GymBro |
 | Gałąź | master |
 
@@ -127,3 +127,5 @@ TAK, telefon:
 | 2026-12-30 | /commit | reviewer: REJECTED za K3. Skok zapisuje się po każdym znaku, więc „125" zamiast „1,25" zostawia 12, a „0" zostawia brak skoku - zamiast skoku sprzed edycji. Reszta bez uwag blokujących. Propozycja: zapamiętać skok sprzed edycji, oddawać go przy błędnym wpisie i dodać test na ciąg znaków; przy okazji limit w arkuszu ciężaru dla liczb ponad 300 |
 | 2026-12-30 | /improve | „popraw i wypchnij": błędny wpis oddaje skok sprzed edycji (`WeightInput.step`), limit ciężaru obejmuje końcówkę ostatniej kreski, wyrównany opis. Testy JVM ✅, `assembleDebug` ✅ |
 | 2026-12-30 | /commit | reviewer: APPROVED. K1, K4, K6 i ponowne otwarcie z K8 czekają na telefon |
+| 2026-12-30 | /commit | 72580ee |
+| 2026-12-30 | /merge | push na `origin/master` |
