@@ -119,58 +119,47 @@ zapas 3+ czytamy jako "co najmniej 3"**, bez dodawania sztywnej jedynki.
 
 ---
 
-## 3. Dlaczego ziarnistość ciężaru decyduje
+## 3. Skok ciężaru
 
-Twój sprzęt, policzone z bazy (gryf 10 kg; 10×4, 5×8, 3.4×4, 1.15×4):
+O ile rośnie ciężar, mówi jedna liczba ustawiona przy ćwiczeniu w planie:
+„Zwiększaj ciężar o". O tyle chodzą plus i minus, na telefonie i na zegarku,
+i dokładnie o tyle rośnie propozycja. Do 30.12.2026 wynikało to z talerzy
+i maszyn wpisanych w Profilu; nikt nie umiał powiedzieć, skąd wziął się dany
+skok, a talerzyka 1,15 na wyciągu i tak nie dało się opisać bez kombinowania.
 
-| sprzęt | najmniejszy skok | przy ciężarze roboczym |
-|---|---|---|
-| sztanga | 0.90 kg | 1.4 kg przy 80 kg = **1.8%** |
-| hantel pojedynczy | 0.40 kg | 0.9 kg przy 20 kg = **4.5%** |
-| para hantli | 0.50 kg | 1.8 kg przy 20 kg = **9.0%** |
-| wyciąg, maszyna | z bazy sprzętu, na start 2.5 kg | 2.5 kg przy 35 kg = **7.1%**; z talerzykiem 1.15 kg = **3.3%** |
+**Aplikacja nie zna talerzy.** Skok 2,3 kg to talerzyk 1,15 na stronę. Gdy
+talerzyków zabraknie, może wypaść ciężar, którego nie da się ułożyć - wtedy
+wybiera się go ręcznie, dowolny, a następny plus liczy się od niego (73,6 przy
+skoku 2,5 daje 76,1).
 
-Mówiłeś, że **w większości ciężar będzie dowolny** - wtedy ten problem
-znika i gramy ciężarem. Problem dotyczy pary hantli, gdzie jeden próg to 9%.
+**Skoki na start** (kg, para hantli: na jeden hantel), podpowiadane przy
+dodawaniu ćwiczenia (`Seed.stepFor`):
 
-Mitchell i Schoenfeld dają tu wyjście: skoro przy równej bliskości upadku
-powtórzenia budują masę tak samo jak ciężar, to przy grubym progu
-**powtórzenia są pełnoprawnym zamiennikiem**, nie protezą.
+| partia | sztanga | hantle | wyciąg | maszyna |
+|---|---|---|---|---|
+| nogi, pośladki, łydki | 5 | 2,5 | 2,5 | 5 |
+| plecy | 2,5 | 2,5 | 2,5 | 2,5 |
+| klatka | 2,5 | 2,5 | 1,25 | 2,5 |
+| barki, biceps, triceps | 2,5 | 1 | 1,25 | 2,5 |
+| brzuch | 2,5 | 1 | 2,5 | 2,5 |
+| przedramiona | 1 | 1 | 1,25 | 2,5 |
+| inna | 2,5 | 2,5 | 2,5 | 2,5 |
 
+Wyjątki po nazwie: maszyny na nogi i pośladki pracujące jednym stawem
+(prostowanie, uginanie, przywodzenie, odwodzenie, ławka rzymska) 2,5; martwy
+ciąg z podwyższenia 5; rozpiętki z hantlami 1; wyciskanie hantli na barki
+i triceps 2,5; wyciskanie na wyciągu stojąc 2,5. Kettlebell zawsze 4, ciężar
+dołożony do masy ciała 2,5. *Konwencja, nie wynik badań: mała partia rośnie
+wolniej, a rzeczywiste progi zależą od siłowni.*
 
-### Próg liczbowy to nie to samo co próg wykonalny
+**Bez skoku** (pole jest nieobowiązkowe) ciężar nie rośnie z propozycji -
+rosną powtórzenia do 15, potem serie. Plus i minus chodzą wtedy co 2,5 kg
+(kettlebell co 4), żeby ciężar dało się ustawić.
 
-Tabela wyżej liczy, co da się **złożyć**. To nie to samo, co da się
-**zmienić między seriami**. Przy 80 kg na sztandze leży gryf 10 + po
-10+10+5+5+5 na stronę. Najbliższy próg w górę to 81,4 kg, czyli
-10 + 2 × (10+10+5+5+3,4+1,15+1,15): żeby zyskać 1,4 kg, trzeba zdjąć
-piątkę i założyć trzy inne krążki. Z każdej strony. Nikt tego nie robi
-w przerwie, a propozycja, której nikt nie wykona, jest gorsza niż jej brak.
-
-Dlatego kalkulator talerzy liczy teraz **koszt przełożenia**: ile krążków
-na stronę trzeba ruszyć (zdjąć plus dołożyć), żeby z obecnego kompletu
-dojść do danego ciężaru. Progi droższe niż **dwa ruchy na stronę** nie
-wchodzą do drabinki, z której wybiera algorytm progresji - ani pod
-przyciski +/− w treningu i w planie.
-
-| z 80 kg | ciężar | co trzeba zrobić | koszt |
-|---|---|---|---|
-| próg liczbowy | 81,4 kg | zdejmij 5, załóż 3,4 + 1,15 + 1,15 | 4 |
-| **próg wykonalny** | **82,3 kg** | **wsuń 1,15** | **1** |
-
-Efekt dla sztangi przy 80 kg: krok rośnie z 1,4 kg (1,8%) na 2,3 kg (2,9%).
-To przypadkiem ląduje poniżej progu 3% z kroku 4, więc podbicie nadal
-wymaga tylko jednej dobrej sesji, nie dwóch.
-
-Dwa ruchy to **moja konwencja**, nie literatura. Dobrane tak, żeby
-przejście "dołóż najmniejszy talerz" (koszt 1) i "wymień talerz na
-większy" (koszt 2) przechodziły, a składanie kompletu od nowa - nie.
-
-Zabezpieczenie przed zbyt dużym skokiem: jeśli w zasięgu 10% nie ma
-żadnego wygodnego progu, bierzemy ten liczbowo najbliższy. Inaczej
-przy rzadkim zestawie talerzy przycisk "+" potrafiłby podnieść o 7 kg.
-Przy typowym sprzęcie siłowni (gryf 20, talerze 1,25-25 kg) reguła nie
-zmienia nic: 80 → 82,5 kg to dołożenie 1,25 na stronę, koszt 1.
+**Dlaczego wielkość skoku ma znaczenie:** 2,3 kg przy 80 kg to 2,9%, a 1 kg
+przy 10 kg to 10%. Mitchell i Schoenfeld dają tu wyjście: skoro przy równej
+bliskości upadku powtórzenia budują masę tak samo jak ciężar, to przy grubym
+skoku **powtórzenia są pełnoprawnym zamiennikiem**, nie protezą.
 
 ---
 
@@ -281,15 +270,10 @@ próg wynosił 20,4 kg, wyszłyby 4, więc najpierw rosną powtórzenia.
 **Zakres najwyżej do 12.** Wydłużanie zakresu (`REPS_UP`) kończy się na 12,
 dalej idzie seria. Ciężar ma pierwszeństwo przed powtórzeniami.
 
-**Talerze wyczerpane.** Przy włączonym „Dostosuj sprzęt oraz obciążenia"
-sztanga i hantle idą po progach z posiadanych talerzy. Gdy powyżej nie ma
-żadnego układu, a zakres jest wyczerpany, zakres rośnie o 2 - wyjątkowo do
-**15**, bo ciężar nie ma już dokąd iść - a potem dochodzi seria. W środku
-zakresu przychodzi cel powtórzeń, także przy zapasie 3+. Zegarek celuje
-wtedy w średnią plus jedno, bez sufitu zakresu; wcześniej proponował dół
-zakresu. Do drabinki propozycji, poza wygodnymi progami (najwyżej dwa ruchy
-talerzy), zawsze trafia najbliższy prawdziwy próg w górę - inaczej układ
-wymagający przełożenia kompletu wyglądał jak koniec talerzy.
+**Ćwiczenie bez skoku.** Gdy zakres jest wyczerpany, a skoku nie ustawiono,
+zakres rośnie o 2 - wyjątkowo do **15**, bo ciężar nie ma dokąd iść - a potem
+dochodzi seria. W środku zakresu przychodzi cel powtórzeń, także przy
+zapasie 3+.
 
 **Cel na zegarku przy wyczerpanym zakresie** (`ProgressionEngine`). Ciężar
 na zegarku i na ekranie treningu bierze się z planu, więc to plan decyduje:
@@ -298,13 +282,13 @@ na zegarku i na ekranie treningu bierze się z planu, więc to plan decyduje:
 |---|---|---|
 | wyżej - podbicie przyjęte | z planu | dół zakresu |
 | tak samo - karta z podbiciem czeka | z planu | średnia + 1, najwyżej góra zakresu |
-| brak ciężaru w planie | liczy silnik (talerze, krok, przepaść) | jak wyżej, zależnie od skoku |
+| brak ciężaru w planie | liczy silnik (skok, przepaść) | jak wyżej, zależnie od skoku |
 
 Wcześniej silnik zakładał, że ciężar już wzrósł, i dawał dół zakresu także
 wtedy, gdy karty nikt nie przyjął. Zegarek pokazywał wtedy stary ciężar na
 8 powtórzeń po treningu 12/12/12, a telefon - ciężar, którego w planie nie było.
 
-**Przepaść między progami** (np. 10 → 18 kg) działa jak koniec talerzy,
+**Przepaść między progami** (np. 10 → 18 kg) działa jak brak skoku,
 dopóki nie da się jej przeskoczyć. Zakres rośnie o 2 do 15, potem dochodzi
 seria. Skok sprawdzamy po każdym treningu, gdy tylko średnia sięga
 zwykłego zakresu (do 12). Wypada, gdy z równoważności Epleya (średnia
@@ -326,19 +310,9 @@ dopiero, gdy powtórzenia urosną z zapasu albo zakres przy ćwiczeniu zostanie
 wydłużony ręcznie. *Konwencja: granica 15 i warunek „co najmniej próg
 startu na nowym ciężarze".*
 
-**Wyciąg i maszyna chodzą po progach swojej pozycji w bazie sprzętu**
-(`GearWeights`, zakresy „od - do - co ile", na start co 2,5 kg bez końca),
-tych samych co na zegarku. Progi liczą się od początku stosu, nie od bieżącego
-ciężaru. **Dokładany talerzyk** (np. 1,15 kg) daje próg między płytami:
-35 → 36,15 → 37,5. Propozycje go używają, więc podwyżki są mniejsze i częstsze;
-cofnięcie zdejmuje co najmniej całą płytę, bo sam talerzyk to za mało. Na
-ekranie treningu to jedna płyta, a w propozycji do planu płyta najbliższa 90%
-(35 → 32,5, 100 → 90). *Konwencja.*
-Na końcu stosu dzieje się to samo co przy wyczerpanych talerzach. Hantle
-i sztanga bez ograniczeń idą dalej równym krokiem 2,5 kg. Wcześniej pusta drabinka znaczyła „ciężar płynny" i doradca
-proponował +2,5% - 36 kg na stosie co 2,5. Skok o jeden próg stosu to przy
-wyciągu zwykle 6-13%, więc te ćwiczenia idą ścieżką grubego progu sprawdzaną
-tonażem.
+**Większy ciężar to zawsze jeden skok z planu** (`StepLadder.next`), liczony
+od ciężaru z treningu. Skok powyżej 5% ciężaru - na wyciągu zwykle 6-13%,
+przy lekkich hantlach 10% - idzie ścieżką grubego progu sprawdzaną tonażem.
 
 Co mówią źródła, sprawdzone przy tej zmianie:
 
@@ -379,14 +353,14 @@ nigdy nie bylo, kosztuje tygodnie stania w miejscu. Przy watpliwosciach
 i skrocenia planu sa domyslnie odznaczone, bo te kosztuja wiecej niz spojrzenie.
 
 Z tego wynika tez stosunek do zapasu powtorzen: **RIR nigdy nie blokuje
-propozycji, ktora uzasadniaja same powtorzenia.** Moze ja przyspieszyc albo
-zmniejszyc skok. Nic wiecej. Czesc osob nie wypelni go wcale, a czesc trenuje
+propozycji, ktora uzasadniaja same powtorzenia.** Moze ja tylko przyspieszyc.
+Nic wiecej. Czesc osob nie wypelni go wcale, a czesc trenuje
 zawsze do upadku i bedzie miala stale zero - algorytm musi dzialac dla obu.
 
 Liczymy po ostatniej sesji z danym ćwiczeniem. Oznaczenia: `n` = liczba serii
 roboczych, `minR` = najmniejsza liczba powtórzeń wśród serii roboczych,
-`minRIR` = najmniejszy zapas, `krok%` = najmniejszy dostępny skok ciężaru
-jako procent obecnego.
+`minRIR` = najmniejszy zapas, `krok%` = skok z planu jako procent obecnego
+ciężaru.
 
 ### Krok 0: czy w ogóle się wypowiadamy
 
@@ -405,20 +379,21 @@ jeśli minRIR = 0             -> pracowałeś na granicy           (HAMUJ)
 jeśli brak RIR               -> decyduj po samych powtórzeniach
 ```
 
-**HAMUJ nie znaczy STOP.** Zapas zero zmniejsza *wielkość* skoku, nie blokuje
-go. Pierwsza wersja tego dokumentu miała tu weto i była błędna: ktoś, kto
-trenuje do upadku, ma RIR 0 zawsze - i progresja stałaby u niego na zawsze,
-niezależnie od tego, ile powtórzeń zrobi.
+**HAMUJ nie znaczy STOP.** Zapas zero nie blokuje podwyżki, a jej wielkości
+od 30.12.2026 nie zmienia wcale - to zawsze jeden skok z planu (krok 3).
+Pierwsza wersja tego dokumentu miała tu weto i była błędna: ktoś, kto trenuje
+do upadku, ma RIR 0 zawsze - i progresja stałaby u niego na zawsze, niezależnie
+od tego, ile powtórzeń zrobi.
 
 Rozstrzygają powtórzenia, bo to one mówią, czy coś się poprawia:
 
 | zapas | powtórzenia | co to znaczy | propozycja |
 |---|---|---|---|
-| 0 | szczyt zakresu | wyczerpałeś zakres na tym ciężarze | **podnieś, najmniejszy próg** |
+| 0 | szczyt zakresu | wyczerpałeś zakres na tym ciężarze | **podnieś wg kroku 3** |
 | 0 | poniżej szczytu, rosną | poprawiasz się wewnątrz zakresu | zostaw, pracuj dalej |
 | dowolny | poniżej szczytu, stoją 4 tygodnie | zastój | zależy od fazy - krok 6 |
 | 1-2 | szczyt zakresu | podręcznikowa podwójna progresja | podnieś wg kroku 3 |
-| 3+ | dowolne | ciężar za lekki | podnieś, większy skok |
+| 3+ | dowolne | ciężar za lekki | podnieś od razu, nie czekaj na szczyt zakresu |
 
 Podstawa dla pierwszego wiersza: Peterson 2010 podnosił ciężar po wykonaniu
 powtórzeń ponad cel **bez względu na zapas** - zapas w ogóle nie wchodził do
@@ -429,11 +404,6 @@ nadużyciem.
 Podstawa: Grgic i Refalo - przewaga upadku jest zerowa lub trywialna, więc
 RIR 1-2 to miejsce docelowe, a 3+ to zmarnowany bodziec.
 
-**Sygnał STOP jest nadrzędny.** Przy `minRIR = 0` nie proponujemy niczego
-w górę, nawet gdy wyrobiłeś szczyt zakresu. Dołożenie ciężaru komuś, kto
-właśnie pracował na granicy, to droga do zastoju - a przy nierównej objętości
-upadek wprost szkodzi sile (Grgic, ES -0.32).
-
 ### Krok 2: co podnosić
 
 ```
@@ -442,7 +412,8 @@ jeśli minR < repsTo:
     w przeciwnym razie -> NIC                (wyrabiaj zakres)
 
 jeśli minR >= repsTo:
-    (zapas 0 nie blokuje - zmniejsza tylko skok w kroku 3)
+    (zapas 0 nie blokuje)
+    jeśli nie ma skoku -> ROZSZERZ ZAKRES do 15, potem DODAJ SERIĘ
     jeśli krok% <= 5   -> DODAJ CIĘŻAR
     jeśli krok% > 5:
         jeśli tonaż udźwignie następny próg -> DODAJ CIĘŻAR   (od 21.11.2026)
@@ -453,9 +424,9 @@ jeśli minR >= repsTo:
 `minR >= repsTo` czytaj jako warunek sumy z początku rozdziału (od 16.12.2026
 bez minimum w pojedynczej serii), „udźwignie" jako próg startu, a granicę 15 poniżej jako 12.
 
-Próg **5%** jest wyznaczony przez Twój sprzęt, nie przez literaturę: sztanga
-(1.8%) i wyciąg (~2.5%) wpadają poniżej, para hantli (9%) powyżej. Żadna
-praca nie podaje granicy wielkości skoku - *to moja konwencja*.
+Próg **5%** jest wyznaczony przez skoki, nie przez literaturę: sztanga
+(2,3 kg przy 80 kg, 2,9%) wpada poniżej, lekkie hantle (1 kg przy 10 kg, 10%)
+powyżej. Żadna praca nie podaje granicy wielkości skoku - *to moja konwencja*.
 
 Granica **15 powtórzeń** bierze się stąd, że Mitchell pokazał równoważność
 przy 30% 1RM, czyli mniej więcej 25-35 powtórzeń - ale zjeżdżanie tak nisko
@@ -464,55 +435,33 @@ zakres. *Konwencja, oparta na granicy między badanymi zakresami.*
 
 ### Krok 3: o ile ciężaru
 
-Skala rośnie z zapasem, bo zapas mówi, ile zmarnowałeś:
+O **jeden skok z planu**, zawsze (od 30.12.2026). Wcześniej zapas i duże
+przekroczenie zakresu dawały dwa albo trzy progi naraz, z limitem 5 i 10%.
+Propozycja, której nie dało się przewidzieć z tego, co ustawiono przy
+ćwiczeniu, wyglądała jak błąd - a za lekki ciężar i tak rusza znowu po
+następnym treningu. *Konwencja, decyzja użytkownika.*
 
-| warunek | skok |
-|---|---|
-| `minR >= repsTo + 3` | **wylicz z równoważności** (patrz niżej) |
-| `minRIR >= 3` | +3 progi |
-| `minR >= repsTo + 2` lub `minRIR = 2` | +2 progi |
-| `minRIR = 0` | +1 próg |
-| pozostałe przypadki | +1 próg |
+**Średnio o 3 powtórzenia ponad cel albo więcej** nie zmienia wielkości skoku,
+tylko to, czy wolno go zrobić:
 
-### Gdy powtórzeń jest dużo ponad zakres
+- nie czekamy na potwierdzenie z drugiego treningu,
+- wolno zrobić też gruby skok, od 5 do **10%** ciężaru, bez sprawdzania
+  równoważnością. Przykład: cel „Siła", 40 kg, skok 2,5 (6,25%), 3 × 10
+  w planie. Po 3 × 14 idzie 42,5 kg, a po 3 × 10 dwa razy z rzędu cel rośnie
+  do 12. Powyżej 10% ciężaru nie.
 
-Stałe liczby progów załamują się przy dużym przekroczeniu. Ktoś, kto trenuje
-do upadku i robi 4×20 przy zakresie 8-12, dostałby ode mnie **+2 progi,
-czyli 82.3 kg** - podczas gdy jego realny ciężar na 12 powtórzeń to około
-95 kg. Przy takim tempie doszedłby tam po kilkunastu sesjach.
-
-Przy przekroczeniu o 3 i więcej liczymy ciężar z równoważności powtórzeń
-(wzór Epleya: `1RM = W × (1 + R/30)`, potem w drugą stronę na `repsTo`):
-
-| wynik przy 80 kg | szacowany ciężar na 12 powt. | zmiana |
-|---|---|---|
-| 4×14 | 83.8 kg | +5% |
-| 4×16 | 87.6 kg | +10% |
-| 4×20 | 95.2 kg | +19% |
-| 4×24 | 102.9 kg | +29% |
-
-Z ograniczeniem do **10% naraz** - wzory na powtórzenia maksymalne są
-niepewne powyżej kilkunastu powtórzeń, więc dochodzimy tam w dwóch krokach
-zamiast jednego skoku w ciemno. *Wzór Epleya jest standardem praktycznym,
-nie wynikiem badania; limit 10% to moja konwencja.*
-
-W pozostałych przypadkach nigdy więcej niż **5% ciężaru naraz**. Peterson używał 0.5-2 kg na ćwiczeniu
-izolowanym - przy Twoim przysiadzie 80 kg daje to maksymalnie 4 kg.
-
-Wariant „+2 progi przy `repsTo + 2`" to wprost reguła 2-for-2 Petersona,
-tylko bez wymogu dwóch kolejnych treningów - ten wymóg przenieśliśmy do
-kroku 4, gdzie zależy od ziarnistości.
+*Obie liczby to moje konwencje.*
 
 ### Krok 4: ile potwierdzeń
 
-| krok% | ile sesji pod rząd |
+| krok% | kiedy podnosimy |
 |---|---|
-| ≤ 3% | 1 |
-| 3-6% | 2 (Peterson) |
-| > 6% | nie ruszamy ciężaru |
+| ≤ 3% | po jednym treningu |
+| 3-5% | po dwóch (Peterson) albo po jednym, gdy wyszło 3+ ponad cel |
+| > 5% | po jednym, gdy równoważność daje na nowym ciężarze co najmniej próg startu (przy celu „Siła" tego nie liczymy), albo gdy wyszło 3+ ponad cel i skok ma najwyżej 10%; w innym razie rosną powtórzenia, a przy celu „Siła" od 12 powtórzeń propozycji nie ma |
 
 Peterson wymagał dwóch kolejnych treningów. Przy mikroładowaniu na sztandze
-(1.8%) to zbyt ostrożne - koszt pomyłki to jedna słabsza sesja. Przy grubszym
+(poniżej 3%) to zbyt ostrożne - koszt pomyłki to jedna słabsza sesja. Przy grubszym
 progu wracamy do jego reguły.
 
 ### Krok 5: seria, nie ciężar
@@ -606,11 +555,9 @@ zamiast odejmować kolejną. Na redukcji seria wraca tylko po odbiciu; bez
 niego działa dalej reguła spadku. Serie zmniejszone ręcznie w edytorze nie
 wracają same, bo przed nimi nie było spadku.
 
-**Zejście trafia w ciężar, który da się ustawić** (`GearWeights.backOff`, od
-28.12.2026): płyta albo układ talerzy najbliższy 90%, zawsze lżej niż teraz.
-Wcześniej było to gołe 90%, więc z 35 kg na wyciągu wychodziło 31,5 - między
-płytami. Gdy lżej się nie da (pierwsza płyta, sam gryf, sama masa ciała),
-zamiast zejścia jest cel powtórzeń.
+**Zejście idzie całymi skokami** (`StepLadder.backOff`): najbliżej 90%, ale
+co najmniej jeden cały skok. Gołe 90% z 35 kg na wyciągu dawało 31,5 - między
+płytami. Gdy lżej się nie da, zamiast zejścia jest cel powtórzeń.
 
 Propozycje w tył (zejście, seria mniej) przychodzą odznaczone, dołożenie
 i powrót serii - zaznaczone.
@@ -635,17 +582,17 @@ zapasie kosztuje siłę przez utratę objętości.
 
 ## 5. Przykłady na Twoich danych
 
-**Przysiad, plan 4×8-12 @ 80 kg, sztanga (1.8%)**
+**Przysiad, plan 4×8-12 @ 80 kg, skok 2,3 kg (2,9%)**
 
 | co zrobiłeś | propozycja | dlaczego |
 |---|---|---|
-| 4×12, RIR 3 | **80 → 84 kg** (+3 progi) | duży zapas mimo szczytu zakresu |
-| 4×12, RIR 1 | **80 → 81.4 kg** (+1 próg) | szczyt zakresu, próg drobny |
-| 4×12, RIR 0 | **80 → 81.4 kg** (+1 próg) | zakres wyczerpany, ale na granicy - najmniejszy skok |
-| 4×20, RIR 0 | **80 → 88 kg** (+10%, limit) | ciężar grubo za lekki mimo upadku |
-| 4×10, RIR 3 | **80 → 84 kg** | zapas ważniejszy niż zakres |
+| 4×12, RIR 3 | **80 → 82,3 kg** | jeden skok, mimo dużego zapasu |
+| 4×12, RIR 1 | **80 → 82,3 kg** | szczyt zakresu, skok drobny |
+| 4×12, RIR 0 | **80 → 82,3 kg** | zakres wyczerpany, zapas 0 nie blokuje |
+| 4×20, RIR 0 | **80 → 82,3 kg** | dalej jeden skok; następny po kolejnym treningu |
+| 4×10, RIR 3 | **80 → 82,3 kg** | zapas ważniejszy niż zakres |
 | 4×10, RIR 1 | **bez zmian** | wyrabiaj zakres |
-| 4×7 przez cztery tygodnie | **80 → 72 kg** | za ciężko - poniżej dołu zakresu w każdej fazie |
+| 4×7 przez cztery tygodnie | **80 → 73,1 kg** | za ciężko - poniżej dołu zakresu w każdej fazie |
 | 4×10 przez cztery tygodnie, masa albo utrzymanie | **dodaj serię: 4 → 5** | za mało bodźca |
 | 4×10 przez cztery tygodnie, redukcja | **bez zmian** | utrzymanie wyniku to sukces |
 | 4×10, potem dwa razy 4×8 | **seria mniej: 4 → 3** | wyniki spadają; na masie wraca po jednym-dwóch treningach |
@@ -814,10 +761,9 @@ więcej na zegarku.
   zapas przy niedobitym zakresie nie daje nic: na powtórzenia jest jeszcze
   miejsce bez ruszania planu. Plan nie goni też cięższego treningu;
 - *bez powtórzeń* - zakres się nie wydłuża. Przy grubym progu, gdzie zwykle
-  ciężar ustępuje powtórzeniom, proponujemy następny próg wprost, po
-  potwierdzeniu z drugiej sesji i **odznaczony** - to skok ponad limit
-  z rozdziału 5, więc kosztuje więcej niż spojrzenie. Gdy wyższego progu nie
-  ma, milczymy.
+  ciężar ustępuje powtórzeniom, proponujemy większy ciężar wprost, po
+  potwierdzeniu z drugiej sesji i **odznaczony** - to duży skok, więc
+  kosztuje więcej niż spojrzenie. Bez ustawionego skoku dochodzi seria.
 
 Blokada dotyczy **dokładania**. Zejście z ciężaru po spadku poniżej zakresu
 albo po zastoju zostaje w obu trybach częściowych - to nie progresja, tylko

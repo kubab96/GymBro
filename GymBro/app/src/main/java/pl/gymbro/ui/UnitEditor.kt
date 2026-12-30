@@ -62,7 +62,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.Cache
 import pl.gymbro.data.DEFAULT_REP_GOAL
-import pl.gymbro.data.Inventory
+import pl.gymbro.data.DEFAULT_STEP_KG
+import pl.gymbro.data.Equipment
 import pl.gymbro.data.MAX_REP_GOAL
 import pl.gymbro.data.Plan
 import pl.gymbro.data.PlanItem
@@ -71,12 +72,12 @@ import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.Program
 import pl.gymbro.data.ProgramRepository
 import pl.gymbro.data.ProgressMode
-import pl.gymbro.data.UserProfile
-import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.Loading
 import pl.gymbro.gym.PlanVolume
-import pl.gymbro.gym.asksForWeight
-import pl.gymbro.gym.weightsLabel
+import pl.gymbro.gym.StepLadder
+
+/** Masa pustego gryfu olimpijskiego - tylko początek pokrętła, nie założenie o sprzęcie. */
+private const val EMPTY_BAR_KG = 20.0
 
 // ---- Edytor jednostki ---------------------------------------------------------
 
@@ -103,8 +104,6 @@ internal fun UnitEditorScreen(
     draft: UnitDraft,
     /** Plan, z którego otwarto jednostkę - liczy się w nim także pożyczona z innego. */
     programId: Long?,
-    profile: UserProfile,
-    inventory: Inventory,
     highlight: Long? = null,
     header: @Composable ColumnScope.() -> Unit,
     footer: @Composable ColumnScope.() -> Unit = {}
@@ -154,8 +153,6 @@ internal fun UnitEditorScreen(
 
     if (picking) {
         ExercisePickerScreen(
-            profile = profile,
-            inventory = inventory,
             alreadyIn = draft.items.map { it.exerciseId }.toSet(),
             onBack = { picking = false },
             onAdd = { chosen ->
@@ -201,7 +198,6 @@ internal fun UnitEditorScreen(
                     ExerciseCard(
                         item = item,
                         number = index + 1,
-                        inventory = inventory,
                         expanded = expanded == item.id,
                         highlighted = highlight == item.id,
                         first = index == 0,
@@ -290,12 +286,18 @@ private fun AddExercisesButton(onClick: () -> Unit) {
     }
 }
 
-/** Skrót karty w pigułkach: „3 × 12", „60 kg", „2:00" - pomija to, czego nie ustawiono. */
-private fun summaryPills(item: PlanItem, inventory: Inventory): List<String> = buildList {
+/** Czy ćwiczenie ma ciężar, który może rosnąć - przy samej masie ciała nie ma o co pytać. */
+private val PlanItem.asksForStep: Boolean get() = hasTargetWeight || equipment.hasOwnWeight
+
+/** Skrót karty w pigułkach: „3 × 12", „60 kg", „+2,5 kg", „2:00" - pomija to, czego nie ustawiono. */
+private fun summaryPills(item: PlanItem): List<String> = buildList {
     add(if (item.hasRepRange) "${item.sets} × ${item.repGoal}" else plural(item.sets, "seria", "serie", "serii"))
     if (item.hasTargetWeight) {
-        add("${Loading.fmt(GearWeights.nearest(item.targetKg, item.gear, inventory))} ${item.equipment.weightUnitLabel}")
-    } else add(if (item.gear.asksForWeight) "bez ciężaru" else "masa ciała")
+        add("${Loading.fmt(item.targetKg)} ${item.equipment.weightUnitLabel}")
+    } else add(if (item.equipment.hasOwnWeight) "bez ciężaru" else "masa ciała")
+    // Skok widać bez rozwijania: tabela na start bywa nietrafiona i trzeba
+    // to zauważyć przy dodawaniu, a nie dopiero przy plusie na treningu.
+    if (item.asksForStep) item.stepKg?.let { add("+${Loading.fmt(it)} kg") }
     if (item.hasRest) add("${item.restSec / 60}:%02d".format(item.restSec % 60))
     if (item.progress != ProgressMode.ALL) add(item.progress.label.lowercase())
 }
@@ -324,7 +326,6 @@ private fun Pill(text: String) {
 private fun ExerciseCard(
     item: PlanItem,
     number: Int,
-    inventory: Inventory,
     expanded: Boolean,
     highlighted: Boolean,
     first: Boolean,
@@ -351,10 +352,23 @@ private fun ExerciseCard(
             onPick = { onChange(item.withRepGoal(it.toInt())); close() }
         )
         "kg" -> NumberEntrySheet(
-            title = item.exerciseName + " - ciężar", initial = item.targetKg,
-            kind = NumberKind.WEIGHT, unit = item.equipment.weightUnitLabel,
-            values = GearWeights.all(item.gear, inventory), onDismiss = close,
-            onPick = { onChange(item.copy(targetKg = it)); close() }
+            title = item.exerciseName + " - ciężar",
+            // Bez ciężaru pokrętło otwiera się na najczęstszym początku:
+            // pustej sztandze albo jednym skoku.
+            initial = when {
+                item.hasTargetWeight -> item.targetKg
+                item.equipment == Equipment.BARBELL -> EMPTY_BAR_KG
+                else -> item.plusStep
+            },
+            kind = NumberKind.WEIGHT, unit = item.equipment.weightUnitLabel, onDismiss = close,
+            onPick = {
+                // Pas przy podciąganiu: ćwiczenie skoku nie miało, bo nie miało
+                // ciężaru. Dostaje go razem z ciężarem, a wyczyszczony ręką zostaje pusty.
+                val skok = item.stepKg
+                    ?: DEFAULT_STEP_KG.takeIf { !item.hasTargetWeight && !item.equipment.hasOwnWeight }
+                onChange(item.copy(targetKg = it, stepKg = skok))
+                close()
+            }
         )
         "rest" -> NumberEntrySheet(
             title = item.exerciseName + " - przerwa", initial = item.restSec.toDouble(),
@@ -404,7 +418,7 @@ private fun ExerciseCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        summaryPills(item, inventory).forEach { Pill(it) }
+                        summaryPills(item).forEach { Pill(it) }
                     }
                 }
                 Icon(
@@ -457,7 +471,7 @@ private fun ExerciseCard(
                 }
                 // Tylko tam, gdzie to prawda: przy ciężarze, który ma stać,
                 // obietnica większego ciężaru kłóciła się z wyborem niżej.
-                if (item.progress.weight) {
+                if (item.raisesWeight) {
                     Text(
                         "Gdy zrobisz tyle w każdej serii, aplikacja zaproponuje większy ciężar. " +
                             "Liczy się suma, jedna słabsza seria nie przeszkadza.",
@@ -475,46 +489,31 @@ private fun ExerciseCard(
 
             // ---- Ciężar ----
             FieldLabel("Ciężar")
-            // Skąd biorą się progi plusa i minusa. Krok 2,5 zamiast 1,15 kg nie
-            // dawał się wytłumaczyć niczym, co stało na tym ekranie.
-            Text(
-                listOfNotNull(item.gear.name, item.gear.weightsLabel(inventory.barKg).takeIf { item.gear.asksForWeight })
-                    .joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
             if (item.hasTargetWeight) {
                 Stepper(
                     label = "${Loading.fmt(item.targetKg)} ${item.equipment.weightUnitLabel}",
                     onMinus = {
-                        onChange(item.copy(targetKg = GearWeights.next(item.targetKg, item.gear, inventory, up = false)))
+                        onChange(item.copy(targetKg = StepLadder.next(item.targetKg, item.plusStep, up = false)))
                     },
                     onPlus = {
-                        onChange(item.copy(targetKg = GearWeights.next(item.targetKg, item.gear, inventory, up = true)))
+                        onChange(item.copy(targetKg = StepLadder.next(item.targetKg, item.plusStep, up = true)))
                     },
-                    // Wpisany ciężar dociąga się do tego, co da się złożyć
-                    // z talerzy - ciężar, którego nie da się nałożyć, nie jest ciężarem.
                     onLabelClick = { typing = "kg" }
                 )
                 TextButton(onClick = { onChange(item.copy(targetKg = 0.0)) }) {
                     Text("Bez zadanego ciężaru")
                 }
             } else {
-                if (item.gear.asksForWeight) {
+                if (item.equipment.hasOwnWeight) {
                     Text(
                         "Bez ciężaru - ustaw go, jeśli ma rosnąć.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                OutlinedButton(onClick = {
-                    // Start od najmniejszego ciężaru, który da się nałożyć -
-                    // przy sztandze to sam gryf, przy maszynie pierwsza płyta.
-                    onChange(item.copy(targetKg = GearWeights.lightest(item.gear, inventory)))
-                }, modifier = Modifier.padding(top = 6.dp)) {
+                OutlinedButton(onClick = { typing = "kg" }, modifier = Modifier.padding(top = 6.dp)) {
                     // Pas albo kamizelka przy dipach: ciężar jest dodatkiem, nie brakiem.
-                    Text(if (item.gear.asksForWeight) "Ustaw ciężar" else "Dołóż ciężar")
+                    Text(if (item.equipment.hasOwnWeight) "Ustaw ciężar" else "Dołóż ciężar")
                 }
             }
 
@@ -541,7 +540,11 @@ private fun ExerciseCard(
             FieldLabel("Progresja")
             ProgressPicker(item.progress) { onChange(item.copy(progress = it)) }
             Text(
-                when (item.progress) {
+                if (item.progress.weight && !item.raisesWeight) {
+                    // Obietnica rosnącego ciężaru kłóciłaby się ze zdaniem o braku skoku.
+                    if (item.progress.reps) "Rosną powtórzenia, a po dojściu do celu - sam cel."
+                    else "Cel powtórzeń bez zmian, a bez skoku ciężar też stoi."
+                } else when (item.progress) {
                     ProgressMode.ALL -> "Najpierw rosną powtórzenia, a po dojściu do celu - ciężar."
                     ProgressMode.NO_WEIGHT -> "Ciężar bez zmian. Rosną powtórzenia, a po dojściu do " +
                         "celu - sam cel."
@@ -553,6 +556,13 @@ private fun ExerciseCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
             )
+
+            // Także przy wyłączonej progresji: plus na telefonie i na zegarku
+            // chodzi o skok zawsze, nie tylko wtedy, gdy aplikacja coś proponuje.
+            if (item.asksForStep) {
+                FieldLabel("Zwiększaj ciężar o")
+                StepPicker(item.exerciseName + " - skok", item.stepKg) { onChange(item.copy(stepKg = it)) }
+            }
 
             HorizontalDivider(
                 Modifier.padding(top = 12.dp),
@@ -724,8 +734,6 @@ internal fun NewUnitFlow(
     title: String,
     stepOffset: Int,
     totalSteps: Int,
-    profile: UserProfile,
-    inventory: Inventory,
     onCancel: () -> Unit,
     onDone: () -> Unit
 ) {
@@ -794,7 +802,6 @@ internal fun NewUnitFlow(
             StepHeader(title, stepOffset, totalSteps, onCancel)
             UnitLibraryContent(
                 programName = program.name,
-                profile = profile,
                 onPick = { unit ->
                     scope.launch {
                         val id = withContext(Dispatchers.IO) {
@@ -817,8 +824,6 @@ internal fun NewUnitFlow(
             UnitEditorScreen(
                 draft = draft,
                 programId = program.id,
-                profile = profile,
-                inventory = inventory,
                 header = {
                     StepHeader(title, stepOffset + 1, totalSteps, onDone)
                     Text(plan.name, style = MaterialTheme.typography.headlineMedium)
@@ -864,14 +869,11 @@ internal fun NewUnitFlow(
 @Composable
 private fun UnitLibraryContent(
     programName: String,
-    profile: UserProfile,
     onPick: (PlanLibrary.UnitTemplate) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
-    var showAll by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<PlanLibrary.UnitTemplate?>(null) }
-    val gear = GearMode(profile)
 
     val nazwa = programName.lowercase()
     val order = remember(nazwa) {
@@ -879,15 +881,12 @@ private fun UnitLibraryContent(
             t.name.substringBefore(' ').lowercase() in nazwa
         }.map { it.name }
     }
-    val found = remember(query, showAll, profile) {
-        PlanLibrary.searchUnits(query, gear.fits(showAll))
-    }
+    val found = remember(query) { PlanLibrary.searchUnits(query) }
 
     Column(modifier.fillMaxWidth()) {
         Text("Gotowa jednostka", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         SearchField(query, { query = it }, "Szukaj: nogi, podciąganie, hantle")
-        GearModeRow(gear = gear, showAll = showAll, onShowAll = { showAll = it }, what = "jednostki")
 
         val grouped = if (query.isBlank()) {
             found.groupBy { it.first.name }.toList()

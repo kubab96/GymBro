@@ -111,77 +111,11 @@ class PlanLibraryTest {
         Level.entries.forEach { lvl -> assertTrue(lvl.label, bw.any { it.level == lvl }) }
     }
 
-    // ---- Dwie ścieżki doboru sprzętu ----
-    //
-    // Zgłoszone z telefonu dwa razy: najpierw „w domu" chowało plany ze
-    // sztangą, potem - po poprawce - plany z wyciągiem, który w domu też
-    // bywa. Miejsca nie da się wyczytać ze sprzętu, więc go nie ma. Jest
-    // ścieżka prosta (brak listy sprzętu, widać wszystko) i dokładna (lista
-    // z Profilu zawęża, ale da się pokazać wszystko).
-
-    /** Ktoś z domową siłownią: sztanga ze stojakami, hantle, ławki, drążek, poręcze. */
-    private val domowa = UserProfile(
-        customGear = true,
-        ownedGear = setOf(
-            Gear.BARBELL, Gear.DUMBBELL_PAIR, Gear.RACK, Gear.BENCH, Gear.ADJ_BENCH,
-            Gear.PULL_UP_BAR, Gear.DIP_BARS
-        )
-    )
-
-    /** To samo, co sprawdza filtr w aplikacji: każde ćwiczenie z osobna. */
-    private fun wykonalne(profil: UserProfile, units: List<PlanLibrary.UnitTemplate>) =
-        units.flatMap { it.items }.all { profil.canDoExercise(it.exercise, sprzet(it)!!) }
-
+    /** Aplikacja nie wie, co kto ma - karta mówi, czego plan wymaga, a widać wszystkie. */
     @Test
-    fun `bez listy sprzetu nic nie jest odsiewane`() {
-        val prosty = UserProfile()
-        assertEquals(null, prosty.ownedEquipment)
+    fun `zadnego planu ani jednostki nie chowamy`() {
         assertEquals(plany.size, PlanLibrary.search("").size)
-        assertEquals(
-            wszystkieJednostki.size,
-            PlanLibrary.searchUnits("").size
-        )
-    }
-
-    @Test
-    fun `z lista sprzetu zostaja tylko plany do zrobienia na nim`() {
-        val wynik = PlanLibrary.search("", fits = domowa::canDoExercise)
-        assertTrue(wynik.isNotEmpty())
-        wynik.forEach { p ->
-            assertTrue(p.name, wykonalne(domowa, p.units))
-        }
-        assertTrue(wynik.size < plany.size)
-    }
-
-    @Test
-    fun `domowa silownia ze sztanga dostaje plany ze sztanga, takze dla poczatkujacych`() {
-        val zeSztanga = PlanLibrary.search("", fits = domowa::canDoExercise)
-            .filter { Equipment.BARBELL in PlanLibrary.equipmentOf(it.units) }
-        assertTrue(zeSztanga.map { it.name }.toString(), zeSztanga.size >= 4)
-        assertTrue(zeSztanga.any { it.level == Level.BEGINNER })
-    }
-
-    /** Wyciąg w domu ma się liczyć tak samo jak każdy inny sprzęt z listy. */
-    @Test
-    fun `wyciag z listy odblokowuje plany z wyciagiem`() {
-        val zWyciagiem = domowa.copy(ownedGear = domowa.ownedGear + Gear.CABLE)
-        val bez = PlanLibrary.search("", fits = domowa::canDoExercise)
-        val z = PlanLibrary.search("", fits = zWyciagiem::canDoExercise)
-        assertTrue(z.size > bez.size)
-        assertTrue(z.any { Equipment.CABLE in PlanLibrary.equipmentOf(it.units) })
-    }
-
-    @Test
-    fun `jednostka liczy sie po swoim sprzecie, nie calego planu`() {
-        // „Push / Pull - 4 dni" ma wyciąg w Pull, ale nie w każdej jednostce.
-        val jednostki = PlanLibrary.searchUnits("", fits = domowa::canDoExercise)
-        jednostki.forEach { (_, u) ->
-            assertTrue(u.name, wykonalne(domowa, listOf(u)))
-        }
-        val zPlanowNiedostepnych = jednostki.filter { (p, _) ->
-            !wykonalne(domowa, p.units)
-        }
-        assertTrue(zPlanowNiedostepnych.isNotEmpty())
+        assertEquals(wszystkieJednostki.size, PlanLibrary.searchUnits("").size)
     }
 
     @Test
@@ -195,136 +129,6 @@ class PlanLibraryTest {
     fun `opis sprzetu laczy hantle w jedno slowo`() {
         val dom = plany.single { it.name == "Hantle w domu" }
         assertEquals("hantle, masa ciała", PlanLibrary.gearSummary(dom.units))
-    }
-
-    @Test
-    fun `plan ze sztanga ostrzega kogos, kto ma same hantle`() {
-        val profil = UserProfile(customGear = true, ownedGear = setOf(Gear.DUMBBELL_PAIR))
-        val fbw = plany.first()
-        assertTrue(PlanLibrary.equipmentOf(fbw.units).any { !profil.canDo(it) })
-        val dom = plany.single { it.name == "Hantle w domu" }
-        assertTrue(PlanLibrary.equipmentOf(dom.units).all { profil.canDo(it) })
-    }
-
-    // ---- Sprzęt ćwiczenia, nie tylko rodzaj ----
-    //
-    // Sam rodzaj (sztanga, maszyna) nie wystarcza: sztanga bez stojaków nie
-    // daje przysiadu, a „maszyna" to kilkanaście różnych urządzeń. Kto
-    // zaznaczył samą suwnicę, nie powinien dostać planu z wyciskaniem na
-    // maszynie.
-
-    @Test
-    fun `kazde wymaganie dotyczy cwiczenia z biblioteki`() {
-        Seed.NEEDS.keys.forEach { assertNotNull(it, Seed.libraryEntry(it)) }
-    }
-
-    @Test
-    fun `kazda grupa wymagan ma co najmniej jedna pozycje`() {
-        Seed.NEEDS.forEach { (nazwa, grupy) ->
-            assertTrue(nazwa, grupy.isNotEmpty() && grupy.all { it.isNotEmpty() })
-        }
-    }
-
-    /**
-     * Każde ćwiczenie na maszynie mówi, na której - a dawny „Komplet
-     * maszyn" dalej wystarcza, bo kto go zaznaczył, ma pełną siłownię.
-     */
-    @Test
-    fun `cwiczenie na maszynie ma swoja maszyne i komplet ja zastepuje`() {
-        val komplet = dawnaLista("MACHINE")
-        Seed.LIBRARY.filter { it.second == Equipment.MACHINE }.forEach { (nazwa, _, _) ->
-            assertTrue("brak wymagań: $nazwa", Seed.needsOf(nazwa).isNotEmpty())
-            assertTrue("komplet nie wystarcza: $nazwa", Seed.needsMet(nazwa, komplet))
-        }
-    }
-
-    @Test
-    fun `sztanga bez stojakow nie daje przysiadu, ze stojakami daje`() {
-        val bezStojakow = UserProfile(customGear = true, ownedGear = setOf(Gear.BARBELL))
-        assertTrue(!bezStojakow.canDoExercise("Przysiad ze sztangą", Equipment.BARBELL))
-        assertTrue(bezStojakow.canDoExercise("Martwy ciąg", Equipment.BARBELL))
-        val zeStojakami = bezStojakow.copy(ownedGear = setOf(Gear.BARBELL, Gear.RACK))
-        assertTrue(zeStojakami.canDoExercise("Przysiad ze sztangą", Equipment.BARBELL))
-    }
-
-    /** Lista sprzed stojaków i ławek: sztanga plus komplet maszyn to pełna siłownia. */
-    @Test
-    fun `komplet maszyn obejmuje lawki, stojaki i drazek`() {
-        val stara = UserProfile(
-            customGear = true,
-            ownedGear = dawnaLista("BARBELL,DUMBBELL_PAIR,CABLE,MACHINE")
-        )
-        assertTrue(stara.canDoExercise("Przysiad ze sztangą", Equipment.BARBELL))
-        assertTrue(stara.canDoExercise("Wyciskanie sztangi leżąc", Equipment.BARBELL))
-        assertTrue(stara.canDoExercise("Podciąganie na drążku", Equipment.BODYWEIGHT))
-        assertTrue(wykonalne(stara, plany.first().units))
-    }
-
-    @Test
-    fun `sama suwnica nie odblokowuje innych maszyn`() {
-        val suwnica = UserProfile(customGear = true, ownedGear = setOf(Gear.LEG_PRESS))
-        assertTrue(suwnica.canDoExercise("Suwnica", Equipment.MACHINE))
-        assertTrue(!suwnica.canDoExercise("Wyciskanie na maszynie", Equipment.MACHINE))
-    }
-
-    @Test
-    fun `bez listy sprzetu wymagania nie maja znaczenia`() {
-        assertTrue(UserProfile().canDoExercise("Przysiad ze sztangą", Equipment.BARBELL))
-        assertTrue(PlanLibrary.missingFor(plany.first().units, UserProfile()).isEmpty())
-    }
-
-    @Test
-    fun `brak podaje konkretne urzadzenie, nie komplet maszyn`() {
-        val profil = UserProfile(customGear = true, ownedGear = setOf(Gear.BARBELL, Gear.RACK))
-        val brak = PlanLibrary.missingFor(
-            listOf(unit("X", "", aux("Suwnica", 3, 8, 12))),
-            profil
-        )
-        assertTrue(brak.toString(), brak.any { it.contains("suwnica") })
-        assertTrue(brak.toString(), brak.none { it.contains("komplet") })
-    }
-
-    @Test
-    fun `gotowe zestawy sprzetu sa niepuste i rozne`() {
-        assertTrue(Gear.PRESETS.isNotEmpty())
-        Gear.PRESETS.forEach { (nazwa, zestaw) -> assertTrue(nazwa, zestaw.isNotEmpty()) }
-        assertEquals(Gear.PRESETS.size, Gear.PRESETS.map { it.second }.toSet().size)
-    }
-
-    /** Każdy zestaw z Profilu ma dostać jakiś plan - inaczej kreator zaczyna od pustki. */
-    @Test
-    fun `kazdy gotowy zestaw sprzetu dostaje plany`() {
-        Gear.PRESETS.forEach { (nazwa, zestaw) ->
-            val profil = UserProfile(customGear = true, ownedGear = zestaw)
-            val wynik = PlanLibrary.search("", fits = profil::canDoExercise)
-            assertTrue("$nazwa: ${wynik.size}", wynik.size >= 3)
-        }
-    }
-
-    /**
-     * Plany drugiej partii pisane pod konkretny zestaw muszą na nim przejść -
-     * inaczej użytkownik z tym sprzętem nigdy by ich nie zobaczył.
-     */
-    @Test
-    fun `plany pod konkretny sprzet przechodza na tym sprzecie`() {
-        fun na(nazwa: String, vararg gear: Gear) {
-            val p = plany.single { it.name == nazwa }
-            val profil = UserProfile(customGear = true, ownedGear = gear.toSet())
-            assertTrue("$nazwa: ${PlanLibrary.missingFor(p.units, profil)}", wykonalne(profil, p.units))
-        }
-        na("Sztanga w garażu - 3 dni", Gear.BARBELL, Gear.RACK, Gear.BENCH)
-        na("Domowa siłownia z wyciągiem - 4 dni",
-            Gear.BARBELL, Gear.DUMBBELL_PAIR, Gear.RACK, Gear.BENCH, Gear.ADJ_BENCH,
-            Gear.PULL_UP_BAR, Gear.CABLE)
-        na("Hantle - Push / Pull - 4 dni", Gear.DUMBBELL_PAIR, Gear.BENCH, Gear.ADJ_BENCH)
-        na("Hantle i drążek - 3 dni", Gear.DUMBBELL_PAIR, Gear.PULL_UP_BAR)
-        na("Kettlebell - 2 dni", Gear.KETTLEBELL)
-        na("Gumy i drążek - 3 dni", Gear.BANDS, Gear.MINI_BANDS, Gear.PULL_UP_BAR)
-        na("Bez sprzętu - 20 minut")
-        na("Kalistenika z obciążeniem",
-            Gear.PULL_UP_BAR, Gear.DIP_BARS, Gear.DIP_BELT, Gear.WEIGHTED_VEST,
-            Gear.SUSPENSION, Gear.BOX)
-        na("Paralletki i kółko - 3 dni", Gear.PARALLETTES, Gear.AB_WHEEL, Gear.PULL_UP_BAR)
     }
 
     // ---- Wyszukiwanie ----
@@ -352,13 +156,6 @@ class PlanLibraryTest {
     }
 
     @Test
-    fun `filtr mojego sprzetu odsiewa plany z kettlebellem`() {
-        val profil = UserProfile(customGear = true, ownedGear = setOf(Gear.DUMBBELL_PAIR))
-        val wynik = PlanLibrary.search("kettlebell", fits = profil::canDoExercise)
-        assertTrue(wynik.map { it.name }.toString(), wynik.isEmpty())
-    }
-
-    @Test
     fun `jednostki znajduja sie po cwiczeniu i niosa swoj plan`() {
         val wynik = PlanLibrary.searchUnits("pistolet")
         assertTrue(wynik.isNotEmpty())
@@ -369,7 +166,7 @@ class PlanLibraryTest {
 
     @Test
     fun `kreator niczego nie luzuje, gdy cos pasuje`() {
-        val m = PlanLibrary.match(3, Level.BEGINNER, null)
+        val m = PlanLibrary.match(3, Level.BEGINNER)
         assertTrue(m.plans.isNotEmpty())
         assertTrue(!m.droppedLevel && !m.droppedDays)
         assertTrue(m.plans.all { 3 in it.days && it.level == Level.BEGINNER })
@@ -377,7 +174,7 @@ class PlanLibraryTest {
 
     @Test
     fun `odpowiedzi obojetne nie sa poluzowaniem`() {
-        val m = PlanLibrary.match(null, null, null)
+        val m = PlanLibrary.match(null, null)
         assertEquals(plany.size, m.plans.size)
         assertTrue(!m.droppedLevel && !m.droppedDays)
     }
@@ -388,19 +185,10 @@ class PlanLibraryTest {
      */
     @Test
     fun `piec dni dla poczatkujacych zdejmuje poziom, nie dni`() {
-        val m = PlanLibrary.match(5, Level.BEGINNER, null)
+        val m = PlanLibrary.match(5, Level.BEGINNER)
         assertTrue(m.plans.isNotEmpty())
         assertTrue(m.droppedLevel && !m.droppedDays)
         assertTrue(m.plans.all { 5 in it.days })
-    }
-
-    @Test
-    fun `sprzetu kreator nie luzuje nigdy`() {
-        val tylkoGumy = UserProfile(customGear = true, ownedGear = setOf(Gear.BANDS))
-        val m = PlanLibrary.match(6, Level.ADVANCED, tylkoGumy::canDoExercise)
-        m.plans.forEach { p ->
-            assertTrue(p.name, wykonalne(tylkoGumy, p.units))
-        }
     }
 
     // ---- Nazwa bez powtórki ----

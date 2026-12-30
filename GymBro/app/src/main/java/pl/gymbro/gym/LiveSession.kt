@@ -1,6 +1,5 @@
 package pl.gymbro.gym
 
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.Session
@@ -67,8 +66,7 @@ object LiveSession {
     fun load(
         planRepo: PlanRepository,
         sessionRepo: SessionRepository,
-        session: Session,
-        inventory: Inventory
+        session: Session
     ): List<ExerciseState> {
         val planId = session.planId ?: return emptyList()
         val planItems = planRepo.items(planId)
@@ -86,13 +84,13 @@ object LiveSession {
                 lastTime = history.firstOrNull()?.filter { !it.isWarmup }.orEmpty(),
                 bestWeight = bestByExercise[item.exerciseId],
                 suggestion = ProgressionEngine.suggest(
-                    gear = item.gear,
+                    step = item.plusStep,
                     targetKg = item.targetKg,
                     repsFrom = item.repsFrom,
                     repsTo = item.repsTo,
                     history = history,
-                    inventory = inventory,
-                    progress = item.progress
+                    progress = item.progress,
+                    raiseWeight = item.raisesWeight
                 )
             )
         }

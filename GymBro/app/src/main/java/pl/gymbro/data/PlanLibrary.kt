@@ -86,51 +86,13 @@ object PlanLibrary {
     }
 
     /**
-     * Czy każde ćwiczenie z jednostek przechodzi filtr.
-     *
-     * Po ćwiczeniu, nie po rodzaju sprzętu: plan ze sztangą bez stojaków
-     * przechodził filtr „sztanga", choć przysiadu nie dało się w nim zrobić.
-     * Ćwiczenie spoza biblioteki nie przechodzi - wzorzec z literówką nie
-     * powinien udawać, że pasuje.
-     */
-    private fun unitsFit(units: List<UnitTemplate>, fits: ExerciseFilter): Boolean =
-        units.all { u ->
-            u.items.all { item ->
-                val eq = Seed.libraryEntry(item.exercise)?.second ?: return@all false
-                fits(item.exercise, eq)
-            }
-        }
-
-    /**
-     * Czego brakuje do planu albo jednostki przy danym sprzęcie - po ludzku,
-     * do ostrzeżenia na karcie.
-     *
-     * Najpierw rodzaje sprzętu („kettlebell"), potem konkretne pozycje
-     * („stojaki lub klatka", „ławka regulowana"). Z grupy zamienników
-     * pokazujemy pierwszy - „drążek do podciągania" mówi więcej niż lista
-     * wszystkich rzeczy, na których da się podciągnąć.
-     */
-    fun missingFor(units: List<UnitTemplate>, profile: UserProfile): List<String> {
-        if (profile.ownedEquipment == null) return emptyList()
-        val items = units.flatMap { it.items }
-        val rodzaje = equipmentOf(units).filterNot { profile.canDo(it) }
-            .map { if (it == Equipment.DUMBBELL_SINGLE) Equipment.DUMBBELL_PAIR else it }
-            .distinct()
-            .map { gearWord(it) }
-        val pozycje = items.flatMap { Seed.missingNeeds(it.exercise, profile.ownedGear) }
-            .map { group -> group.first().label.lowercase() }
-            .distinct()
-        return rodzaje + pozycje
-    }
-
-    /**
      * Rodzaje sprzętu, których wymaga plan albo jednostka.
      *
-     * Na tym stoi cały dobór planów. Nie ma tu żadnego „domu" ani „siłowni":
+     * Do podpisu na karcie. Nie ma tu żadnego „domu" ani „siłowni":
      * pierwsza wersja zgadywała miejsce ze sprzętu (bez sztangi to dom, potem
      * bez wyciągu to dom) i za każdym razem trafiała obok kogoś - dom bywa
      * z samym drążkiem, a bywa ze sztangą i wyciągiem. Jedyne, co da się
-     * powiedzieć na pewno, to czego plan wymaga; czy to masz, wie Profil.
+     * powiedzieć na pewno, to czego plan wymaga; czy to masz, wiesz Ty.
      */
     fun equipmentOf(units: List<UnitTemplate>): Set<Equipment> =
         units.flatMap { it.items }
@@ -145,8 +107,7 @@ object PlanLibrary {
      */
     fun gearSummary(units: List<UnitTemplate>): String = describeGear(equipmentOf(units))
 
-    /** To samo dla dowolnego zestawu - np. sprzętu z Profilu w kreatorze. */
-    fun describeGear(equipment: Set<Equipment>): String =
+    private fun describeGear(equipment: Set<Equipment>): String =
         equipment
             // Masa ciała na końcu: „kettlebell, masa ciała" mówi, co trzeba
             // mieć; „masa ciała, kettlebell" brzmiało, jakby kettlebell był
@@ -213,21 +174,18 @@ object PlanLibrary {
     /**
      * Plany pasujące do zapytania i filtrów.
      *
-     * @param fits warunek na każde ćwiczenie w planie - w praktyce
-     *   `profile::canDoExercise`. null to ścieżka prosta: aplikacja zakłada dostęp do
-     *   wszystkiego i niczego nie odsiewa.
+     * Sprzętu nie odsiewamy: aplikacja nie wie, co kto ma, więc karta planu
+     * mówi, czego wymaga, a wybór należy do człowieka.
      */
     fun search(
         query: String,
         days: Int? = null,
-        level: Level? = null,
-        fits: ExerciseFilter? = null
+        level: Level? = null
     ): List<ProgramTemplate> {
         val words = TextSearch.words(query)
         return PROGRAM_INDEX.filter { (p, text) ->
             (days == null || days in p.days) &&
                 (level == null || p.level == level) &&
-                (fits == null || unitsFit(p.units, fits)) &&
                 TextSearch.matches(words, text)
         }.map { it.first }
     }
@@ -253,28 +211,26 @@ object PlanLibrary {
      * pytanie zawiniło i wracać po kolei. Zamiast tego zdejmujemy najpierw
      * poziom (to jak plan jest ułożony, liczy się bardziej niż to, jak jest
      * trudny - łatwiej zmniejszyć ciężar niż dorobić dzień w tygodniu), potem
-     * dni. Sprzętu nie zdejmujemy nigdy: plan, którego nie da się zrobić,
-     * nie jest bliską propozycją.
+     * dni.
      */
     fun match(
         days: Int?,
         level: Level?,
-        fits: ExerciseFilter?,
         query: String = ""
     ): Match {
-        search(query, days, level, fits).let { if (it.isNotEmpty()) return Match(it) }
+        search(query, days, level).let { if (it.isNotEmpty()) return Match(it) }
         if (level != null) {
-            search(query, days, null, fits).let {
+            search(query, days, null).let {
                 if (it.isNotEmpty()) return Match(it, droppedLevel = true)
             }
         }
         if (days != null) {
-            search(query, null, level, fits).let {
+            search(query, null, level).let {
                 if (it.isNotEmpty()) return Match(it, droppedDays = true)
             }
         }
         return Match(
-            search(query, null, null, fits),
+            search(query, null, null),
             droppedLevel = level != null,
             droppedDays = days != null
         )
@@ -282,18 +238,11 @@ object PlanLibrary {
 
     /**
      * Jednostki pasujące do zapytania, każda razem z planem, z którego pochodzi.
-     *
-     * @param fits jak w [search], tylko dla sprzętu samej jednostki - z planu
-     *   ze sztangą da się wziąć dzień, który jej nie wymaga.
      */
-    fun searchUnits(
-        query: String,
-        fits: ExerciseFilter? = null
-    ): List<Pair<ProgramTemplate, UnitTemplate>> {
+    fun searchUnits(query: String): List<Pair<ProgramTemplate, UnitTemplate>> {
         val words = TextSearch.words(query)
-        return UNIT_INDEX.filter { (_, u, text) ->
-            (fits == null || unitsFit(listOf(u), fits)) &&
-                TextSearch.matches(words, text)
+        return UNIT_INDEX.filter { (_, _, text) ->
+            TextSearch.matches(words, text)
         }.map { it.first to it.second }
     }
 
@@ -337,11 +286,3 @@ internal fun core(exercise: String, sets: Int, from: Int, to: Int) =
 
 internal fun unit(name: String, note: String, vararg items: PlanLibrary.Item) =
     PlanLibrary.UnitTemplate(name, note, items.toList())
-
-/**
- * Filtr ćwiczeń: nazwa i rodzaj sprzętu → czy da się zrobić.
- *
- * Nazwa, bo od niej zależą wymagania ([Seed.needsOf]); rodzaj, bo własne
- * ćwiczenia użytkownika nie mają wymagań i liczy się tylko on.
- */
-typealias ExerciseFilter = (name: String, equipment: Equipment) -> Boolean

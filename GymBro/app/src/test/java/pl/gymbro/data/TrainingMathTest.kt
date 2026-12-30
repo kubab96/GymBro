@@ -129,13 +129,11 @@ class TrainingMathTest {
     // ---- Sprzęt ----
 
     @Test
-    fun `tylko sztanga i hantle sa ladowane talerzami`() {
-        assertTrue(Equipment.BARBELL.isPlateLoaded)
-        assertTrue(Equipment.DUMBBELL_PAIR.isPlateLoaded)
-        assertTrue(Equipment.DUMBBELL_SINGLE.isPlateLoaded)
-        assertTrue(Equipment.CABLE.isPlateLoaded.not())
-        assertTrue(Equipment.MACHINE.isPlateLoaded.not())
-        assertTrue(Equipment.BODYWEIGHT.isPlateLoaded.not())
+    fun `wlasnego ciezaru nie ma tylko masa ciala i guma`() {
+        assertEquals(
+            setOf(Equipment.BODYWEIGHT, Equipment.BAND),
+            Equipment.entries.filterNot { it.hasOwnWeight }.toSet()
+        )
     }
 
     @Test

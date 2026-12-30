@@ -35,8 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import pl.gymbro.data.GearItem
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.SetEntry
 import pl.gymbro.gym.Loading
 import java.text.SimpleDateFormat
@@ -57,7 +55,6 @@ import java.util.Locale
 @Composable
 internal fun ColumnScope.ExerciseReview(
     state: ExerciseState,
-    inventory: Inventory,
     onBack: () -> Unit,
     onAddSet: (Double, Int) -> Unit,
     onDeleteSet: (Long) -> Unit,
@@ -74,12 +71,12 @@ internal fun ColumnScope.ExerciseReview(
             beforeAt = null,
             withWeight = item.hasTargetWeight,
             recordNote = if (isRecord(state)) "rekord - najcięższa seria w historii tego ćwiczenia" else null,
-            gear = item.gear,
+            step = item.plusStep,
             unit = item.equipment.weightUnitLabel,
             nextWeight = state.nextWeight,
             nextReps = state.nextReps
         ),
-        inventory, onBack, onAddSet, onDeleteSet, onUpdateSet
+        onBack, onAddSet, onDeleteSet, onUpdateSet
     )
 }
 
@@ -104,7 +101,8 @@ internal class ReviewModel(
     val beforeAt: Long?,
     val withWeight: Boolean,
     val recordNote: String?,
-    val gear: GearItem,
+    /** O ile chodzą plus i minus przy poprawianiu serii. */
+    val step: Double,
     val unit: String,
     val nextWeight: Double,
     val nextReps: Int
@@ -113,7 +111,6 @@ internal class ReviewModel(
 @Composable
 internal fun ColumnScope.ExerciseReview(
     model: ReviewModel,
-    inventory: Inventory,
     onBack: () -> Unit,
     onAddSet: (Double, Int) -> Unit,
     onDeleteSet: (Long) -> Unit,
@@ -287,10 +284,9 @@ internal fun ColumnScope.ExerciseReview(
         EditSetDialog(
             entry = s,
             exerciseName = model.name,
-            gear = model.gear,
+            step = model.step,
             unit = model.unit,
             showWeight = withWeight,
-            inventory = inventory,
             onDismiss = { editingSet = null },
             onSave = { w, r, v ->
                 onUpdateSet(s.id, w, r, v)

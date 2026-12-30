@@ -49,15 +49,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import pl.gymbro.data.GymRepository
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.OrderState
 import pl.gymbro.data.Plan
 import pl.gymbro.data.PlanRepository
-import pl.gymbro.data.ProfileRepository
 import pl.gymbro.data.Program
 import pl.gymbro.data.ProgramRepository
-import pl.gymbro.data.UserProfile
 import pl.gymbro.gym.PlanVolume
 
 /**
@@ -69,9 +65,8 @@ import pl.gymbro.gym.PlanVolume
  * Okienka zostały tylko tam, gdzie są pytaniem, a nie miejscem pracy: zmiana
  * nazwy i potwierdzenie usunięcia.
  *
- * Przy ciężarze nie wpisujesz dowolnej liczby - wybierasz spośród progów, jakie
- * realnie da się złożyć z Twojego sprzętu. To zamyka drogę do zapisania ciężaru,
- * którego nie ma jak załadować.
+ * Przy ćwiczeniu ustawia się też, o ile ma rosnąć jego ciężar - z tej jednej
+ * liczby biorą się plus, minus i propozycja po treningu.
  */
 @Composable
 fun PlanEditorScreen() {
@@ -79,8 +74,6 @@ fun PlanEditorScreen() {
     val scope = rememberCoroutineScope()
 
     val planRepo = remember { PlanRepository(context) }
-    val gymRepo = remember { GymRepository(context) }
-    val profileRepo = remember { ProfileRepository(context) }
     val programRepo = remember { ProgramRepository(context) }
 
     // Trzy poziomy nawigacji: plany → jednostki → ćwiczenia jednostki.
@@ -151,8 +144,6 @@ fun PlanEditorScreen() {
     var volume by remember { mutableStateOf<Pair<Map<String, Int>, PlanVolume.Frequency>?>(null) }
     // Ćwiczenie, do którego skoczyliśmy z historii - rozwinięte i podświetlone.
     var highlight by remember { mutableStateOf<Long?>(null) }
-    var inventory by remember { mutableStateOf<Inventory?>(null) }
-    var profile by remember { mutableStateOf(UserProfile()) }
     var loading by remember { mutableStateOf(true) }
 
     var renameProgramDialog by remember { mutableStateOf<Program?>(null) }
@@ -237,22 +228,17 @@ fun PlanEditorScreen() {
 
     LaunchedEffect(Unit) {
         Busy.track {
-            inventory = withContext(Dispatchers.IO) { gymRepo.inventory() }
-            profile = withContext(Dispatchers.IO) { profileRepo.get() }
             reloadPrograms()
             loading = false
         }
     }
 
-    // Sprzęt i talerze zmienia się w Profilu, a ta zakładka żyje w tle.
-    // Bez tego filtr ćwiczeń i progi ciężaru szły ze stanu sprzed zmiany
-    // aż do zamknięcia aplikacji. Pierwsze złożenie robi wczytywanie wyżej.
+    // Zakładka żyje w tle, więc zmiany z innych miejsc sama nie zobaczy.
+    // Pierwsze złożenie robi wczytywanie wyżej.
     var seenRefresh by remember { mutableIntStateOf(Refresh.version) }
     LaunchedEffect(Refresh.version) {
         if (Refresh.version == seenRefresh) return@LaunchedEffect
         seenRefresh = Refresh.version
-        inventory = withContext(Dispatchers.IO) { gymRepo.inventory() }
-        profile = withContext(Dispatchers.IO) { profileRepo.get() }
         // Szkic gotowego planu kasuje się w tle, gdy kreator znika bez
         // wyboru (np. przy przełączeniu zakładki) - lista ma go nie widzieć.
         reloadPrograms()
@@ -266,18 +252,14 @@ fun PlanEditorScreen() {
         reloadPlans()
     }
 
-    val inv = inventory
-
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         val program = openProgram
         val plan = openPlan
 
         when {
-            loading || inv == null -> Text("Wczytuję…", Modifier.padding(top = 16.dp))
+            loading -> Text("Wczytuję…", Modifier.padding(top = 16.dp))
 
             wizardOpen -> PlanLibraryScreen(
-                profile = profile,
-                inventory = inv,
                 onBack = {
                     wizardOpen = false
                     scope.launch { reloadPrograms() }
@@ -321,8 +303,6 @@ fun PlanEditorScreen() {
                 title = "Nowa jednostka",
                 stepOffset = 0,
                 totalSteps = 2,
-                profile = profile,
-                inventory = inv,
                 onCancel = { newUnitOpen = false; scope.launch { reloadPrograms() } },
                 onDone = { newUnitOpen = false; scope.launch { reloadPrograms() } }
             )
@@ -368,8 +348,6 @@ fun PlanEditorScreen() {
             draft != null -> UnitEditorScreen(
                 draft = draft,
                 programId = program.id,
-                profile = profile,
-                inventory = inv,
                 highlight = highlight,
                 header = {
                     UnitEditorHeader(

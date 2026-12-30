@@ -1,16 +1,10 @@
 package pl.gymbro.gym
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import pl.gymbro.data.Equipment
-import pl.gymbro.data.GearItem
-import pl.gymbro.data.Inventory
-import pl.gymbro.data.Plate
 import pl.gymbro.data.ProgressMode
 import pl.gymbro.data.SetEntry
-import pl.gymbro.data.WeightRange
 
 /**
  * Testy silnika progresji.
@@ -20,17 +14,6 @@ import pl.gymbro.data.WeightRange
  * w którym reguły mogłyby się zderzyć.
  */
 class ProgressionEngineTest {
-
-    private val inv = Inventory(
-        barKg = 20.0,
-        plates = listOf(
-            Plate(kg = 20.0, count = 4),
-            Plate(kg = 10.0, count = 4),
-            Plate(kg = 5.0, count = 4),
-            Plate(kg = 2.5, count = 4),
-            Plate(kg = 1.25, count = 4)
-        )
-    )
 
     private fun sets(weight: Double, vararg reps: Int, rir: Int? = null) =
         reps.mapIndexed { i, r ->
@@ -42,17 +25,18 @@ class ProgressionEngineTest {
 
     private fun suggest(
         history: List<List<SetEntry>>,
-        equipment: Equipment = Equipment.BARBELL,
+        step: Double = 2.5,
         target: Double = 60.0,
-        progress: ProgressMode = ProgressMode.ALL
+        progress: ProgressMode = ProgressMode.ALL,
+        raiseWeight: Boolean = progress.weight
     ) = ProgressionEngine.suggest(
-        gear = GearItem.of(equipment),
+        step = step,
         targetKg = target,
         repsFrom = 8,
         repsTo = 12,
         history = history,
-        inventory = inv,
-        progress = progress
+        progress = progress,
+        raiseWeight = raiseWeight
     )
 
     // ---- Brak historii ----
@@ -66,11 +50,8 @@ class ProgressionEngineTest {
     }
 
     @Test
-    fun `bez historii ciezar z planu jest zaokraglany do osiagalnego`() {
-        // 61 kg nie da sie zlozyc; najblizsze to 60 albo 62.5
-        val s = suggest(emptyList(), target = 61.0)
-        assertTrue(s.weightKg == 60.0 || s.weightKg == 62.5)
-        assertNotNull(s.loading)
+    fun `ciezar z planu idzie bez poprawiania`() {
+        assertEquals(73.6, suggest(emptyList(), target = 73.6).weightKg, 0.0)
     }
 
     // ---- Trzymanie ciężaru ----
@@ -99,11 +80,11 @@ class ProgressionEngineTest {
     // ---- Podbicie ----
     //
     // Przy ciezarze w planie o ciezarze decyduje plan, bo to jego pokazuje
-    // zegarek. Testy wlasnej progresji silnika (talerze, przepasc, stos)
+    // zegarek. Testy wlasnej progresji silnika (skok, przepasc)
     // ida wiec na pozycji bez ciezaru w planie - target = 0.0.
 
     @Test
-    fun `komplet gornych powtorzen podbija ciezar na nastepny prog`() {
+    fun `komplet gornych powtorzen podbija ciezar o skok z planu`() {
         val s = suggest(listOf(sets(60.0, 12, 12, 12)), target = 0.0)
         assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
         assertEquals(62.5, s.weightKg, 0.001)
@@ -122,7 +103,7 @@ class ProgressionEngineTest {
 
     @Test
     fun `przyjete podbicie bierze ciezar z planu i cel od dolu`() {
-        // Plan 65 kg, choc najblizszy prog od 60 to 62,5 - telefon ma
+        // Plan 65 kg, choc jeden skok od 60 to 62,5 - telefon ma
         // pokazac to samo co zegarek, czyli plan.
         val s = suggest(listOf(sets(60.0, 12, 12, 12)), target = 65.0)
         assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
@@ -139,50 +120,23 @@ class ProgressionEngineTest {
     }
 
     @Test
-    fun `podbicie idzie na realny prog z talerzy a nie o stale 2 i pol kilo`() {
-        val rzadkie = Inventory(
-            barKg = 20.0,
-            plates = listOf(Plate(kg = 10.0, count = 4))
-        )
-        // Majac tylko dziesiatki, najmniejszy mozliwy skok to 20 kg. Po 3 x 28
-        // na 40 kg wychodzi z rownowaznosci osiem powtorzen na 60 - w zakresie.
-        val s = ProgressionEngine.suggest(
-            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
-            listOf(sets(40.0, 28, 28, 28)), rzadkie
-        )
-        assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
-        assertEquals(60.0, s.weightKg, 0.001)
-    }
-
-    @Test
-    fun `przepasc z talerzy zostawia ciezar, dopoki nie da sie jej przeskoczyc`() {
+    fun `przepasc zostawia ciezar, dopoki nie da sie jej przeskoczyc`() {
         // 40 -> 60 kg to 50%. Po 3 x 12 na 60 kg wyszloby z rownowaznosci
-        // jedno-dwa powtorzenia. Dotad zegarek proponowal 60 kg na osiem.
-        val rzadkie = Inventory(
-            barKg = 20.0,
-            plates = listOf(Plate(kg = 10.0, count = 4))
-        )
-        val s = ProgressionEngine.suggest(
-            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
-            listOf(sets(40.0, 12, 12, 12)), rzadkie
-        )
+        // jedno-dwa powtorzenia. Po 3 x 28 - osiem, wiec skok idzie.
+        val s = suggest(listOf(sets(40.0, 12, 12, 12)), step = 20.0, target = 0.0)
         assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
         assertEquals(40.0, s.weightKg, 0.001)
         assertEquals(13, s.reps)
+        val poDlugim = suggest(listOf(sets(40.0, 28, 28, 28)), step = 20.0, target = 0.0)
+        assertEquals(ProgressionEngine.Reason.INCREASE, poDlugim.reason)
+        assertEquals(60.0, poDlugim.weightKg, 0.001)
     }
 
     @Test
-    fun `skok z talerzy moze wypasc na szesc powtorzen`() {
+    fun `skok moze wypasc na szesc powtorzen`() {
         // 45 -> 50 kg: po 3 x 12 wychodzi na 50 kg siedem powtorzen. Ponizej
         // dolu zakresu, ale powyzej progu, od ktorego wolno zaczac.
-        val rzadkie = Inventory(
-            barKg = 20.0,
-            plates = listOf(Plate(kg = 12.5, count = 2), Plate(kg = 15.0, count = 2))
-        )
-        val s = ProgressionEngine.suggest(
-            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
-            listOf(sets(45.0, 12, 12, 12)), rzadkie
-        )
+        val s = suggest(listOf(sets(45.0, 12, 12, 12)), step = 5.0, target = 0.0)
         assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
         assertEquals(50.0, s.weightKg, 0.001)
     }
@@ -269,12 +223,8 @@ class ProgressionEngineTest {
 
     @Test
     fun `cofniecie nigdy nie podnosi ciezaru`() {
-        // Przy ubogim zestawie najblizszy prog do 90% moglby wypasc wyzej.
-        val rzadkie = Inventory(barKg = 20.0, plates = listOf(Plate(kg = 10.0, count = 4)))
-        val s = ProgressionEngine.suggest(
-            GearItem.of(Equipment.BARBELL), 60.0, 8, 12,
-            List(4) { sets(60.0, 10, 10, 9) }, rzadkie
-        )
+        // Przy skoku wiekszym niz dziesiec procent zejscie i tak jest w dol.
+        val s = suggest(List(4) { sets(60.0, 10, 10, 9) }, step = 20.0)
         assertTrue("deload nie moze zwiekszyc obciazenia", s.weightKg < 60.0)
     }
 
@@ -299,54 +249,49 @@ class ProgressionEngineTest {
         assertEquals(62.5, s.weightKg, 0.001)
     }
 
-    // ---- Sprzęt bez talerzy ----
+    // ---- Skok z planu ----
 
     @Test
-    fun `wyciag podbija sie stalym krokiem`() {
-        val s = suggest(listOf(sets(35.0, 12, 12, 12)), equipment = Equipment.CABLE, target = 0.0)
-        assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
-        assertEquals(37.5, s.weightKg, 0.001)
+    fun `podbicie idzie o skok ustawiony przy cwiczeniu`() {
+        listOf(2.5 to 37.5, 1.15 to 36.15).forEach { (skok, wynik) ->
+            val s = suggest(listOf(sets(35.0, 12, 12, 12)), step = skok, target = 0.0)
+            assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
+            assertEquals(wynik, s.weightKg, 0.001)
+        }
     }
 
     @Test
-    fun `wyciag z talerzykiem podbija sie o talerzyk`() {
-        val s = ProgressionEngine.suggest(
-            GearItem.of(Equipment.CABLE).copy(smallKg = 1.15), 0.0, 8, 12,
-            listOf(sets(35.0, 12, 12, 12)), inv
-        )
-        assertEquals(ProgressionEngine.Reason.INCREASE, s.reason)
-        assertEquals(36.15, s.weightKg, 0.001)
+    fun `bez skoku ciezar nie rosnie, a powtorzenia tak`() {
+        val komplet = suggest(listOf(sets(35.0, 12, 12, 12)), target = 35.0, raiseWeight = false)
+        assertEquals(35.0, komplet.weightKg, 0.001)
+        val wDrodze = suggest(listOf(sets(35.0, 10, 9, 9, rir = 4)), target = 35.0, raiseWeight = false)
+        assertEquals(35.0, wDrodze.weightKg, 0.001)
+        assertEquals(10, wDrodze.reps)
+        assertTrue(wDrodze.note, !wDrodze.note.contains("w górę"))
     }
 
     @Test
-    fun `koniec stosu zostawia ciezar i doklada powtorzen`() {
-        val s = ProgressionEngine.suggest(
-            GearItem.of(Equipment.CABLE).copy(ranges = listOf(WeightRange(5.0, 40.0, 5.0))), 0.0, 8, 12,
-            listOf(sets(40.0, 12, 12, 12)), inv
-        )
-        assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
-        assertEquals(40.0, s.weightKg, 0.001)
-        assertEquals(13, s.reps)
-    }
-
-    @Test
-    fun `przepasc na lekkim wyciagu zostawia ciezar i dokłada powtorzen`() {
+    fun `przepasc na lekkim wyciagu zostawia ciezar i doklada powtorzen`() {
         // 10 -> 12,5 kg to 25%: z rownowaznosci trzy powtorzenia na 12,5.
         // Zegarek ma podpowiedziec 13 na 10 kg, nie 8 na ciezarze z przepasci.
-        val s = suggest(listOf(sets(10.0, 12, 12, 12)), equipment = Equipment.CABLE, target = 0.0)
+        val s = suggest(listOf(sets(10.0, 12, 12, 12)), target = 0.0)
         assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
         assertEquals(10.0, s.weightKg, 0.001)
         assertEquals(13, s.reps)
     }
 
     @Test
-    fun `wyciag cofa sie stalym krokiem`() {
-        val s = suggest(
-            List(4) { sets(35.0, 10, 10, 9) },
-            equipment = Equipment.CABLE
-        )
+    fun `cofniecie idzie calymi skokami`() {
+        val s = suggest(List(4) { sets(35.0, 10, 10, 9) })
         assertEquals(ProgressionEngine.Reason.STALLED, s.reason)
         assertEquals(32.5, s.weightKg, 0.001)
+    }
+
+    @Test
+    fun `gdy lzej sie nie da, ciezar zostaje i notatka to mowi`() {
+        val s = suggest(List(4) { sets(5.0, 10, 10, 9) }, step = 5.0, target = 5.0)
+        assertEquals(5.0, s.weightKg, 0.001)
+        assertTrue(s.note, s.note.contains("Lżej się już nie da"))
     }
 
     // ---- Progresja wyłączona w całości albo w części ----
@@ -441,26 +386,5 @@ class ProgressionEngineTest {
         // Wspolna historia konczyla sie tu osmioma - dlatego zapytanie bierze
         // treningi jednej jednostki, a nie wszystkie z tym cwiczeniem.
         assertEquals(8, suggest(listOf(c, b), target = 62.5).reps)
-    }
-
-    // ---- Brak wyższego progu ----
-
-    @Test
-    fun `wyczerpany zestaw talerzy nie proponuje ciezaru nie do zlozenia`() {
-        val maly = Inventory(barKg = 20.0, plates = listOf(Plate(kg = 1.25, count = 2)))
-        // Maksimum to 22,5 kg - nie ma dokad podbic.
-        val s = ProgressionEngine.suggest(
-            GearItem.of(Equipment.BARBELL), 0.0, 8, 12,
-            listOf(sets(22.5, 12, 12, 12)), maly
-        )
-        assertEquals(ProgressionEngine.Reason.HOLD, s.reason)
-        assertEquals(22.5, s.weightKg, 0.001)
-        // Dotad 8, czyli dol zakresu - cofniecie o cztery powtorzenia komus,
-        // kto wlasnie dobil gore. Bez wyzszego ciezaru rosna powtorzenia.
-        assertEquals(13, s.reps)
-        assertTrue(
-            "komunikat ma tlumaczyc, co blokuje progresje",
-            s.note.contains("talerz", ignoreCase = true)
-        )
     }
 }

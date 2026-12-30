@@ -6,38 +6,20 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pl.gymbro.data.Equipment
-import pl.gymbro.data.GearItem
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.Phase
 import pl.gymbro.data.PlanItem
-import pl.gymbro.data.Plate
 import pl.gymbro.data.ProgressMode
 import pl.gymbro.data.StoredAdvice
 import pl.gymbro.data.SetEntry
 import pl.gymbro.data.TrainingGoal
-import pl.gymbro.data.WeightRange
 
 /**
  * Przypadki wprost z `docs/progresja.md`, rozdział 5.
  *
- * Drabinka sztangi odtworzona z prawdziwego sprzętu: gryf 10 kg, talerze
- * 10x4, 5x8, 3.4x4, 1.15x4 - te same liczby, na których liczony był dokument.
+ * Domyślny skok 2 kg przy 80 kg to 2,5% - drobny, więc wystarcza jedna dobra
+ * sesja. Testy grubego skoku i przepaści podają własny.
  */
 class ProgressionAdvisorTest {
-
-    private val barbell = listOf(
-        68.2, 70.0, 71.4, 72.3, 73.6, 74.6, 75.9, 76.8, 78.2, 79.1,
-        80.0, 81.4, 82.3, 83.6, 84.6, 85.9, 86.8, 88.2, 89.1, 90.0
-    )
-
-    /** Te same talerze co w [barbell] - z nich liczy się zejście z ciężaru. */
-    private val talerze = Inventory(
-        barKg = 10.0,
-        plates = listOf(
-            Plate(kg = 10.0, count = 4), Plate(kg = 5.0, count = 8),
-            Plate(kg = 3.4, count = 4), Plate(kg = 1.15, count = 4)
-        )
-    )
 
     private fun item(
         sets: Int = 4,
@@ -45,11 +27,12 @@ class ProgressionAdvisorTest {
         from: Int = 8,
         to: Int = 12,
         goal: TrainingGoal? = null,
-        progress: ProgressMode = ProgressMode.ALL
+        progress: ProgressMode = ProgressMode.ALL,
+        step: Double? = 2.0
     ) = PlanItem(
         id = 1, planId = 1, exerciseId = 1, position = 0,
         targetKg = target, sets = sets, repsFrom = from, repsTo = to, restSec = 180,
-        equipment = Equipment.BARBELL, goal = goal, progress = progress
+        equipment = Equipment.BARBELL, goal = goal, progress = progress, stepKg = step
     )
 
     private fun outing(weight: Double, reps: Int, n: Int = 4, rir: Int? = null) =
@@ -74,52 +57,40 @@ class ProgressionAdvisorTest {
     private fun advise(
         history: List<ProgressionAdvisor.Outing>,
         item: PlanItem = item(),
-        ladder: List<Double> = barbell,
         goal: TrainingGoal = TrainingGoal.MIXED,
         phase: Phase = Phase.MAINTAIN
-    ) = ProgressionAdvisor.advise(item, history, ladder, talerze, goal, phase)
+    ) = ProgressionAdvisor.advise(item, history, goal, phase)
 
     // ---- Szczyt zakresu ---------------------------------------------------
 
     @Test
     fun `propozycja nie niesie ogona zmiennoprzecinkowego`() {
-        // Suma talerzy to 81.39999999999999. Na ekranie tego nie widac, bo
-        // formatowanie tnie do jednego miejsca - ale w bazie ogon zostawal
-        // i wracal przy kazdym kolejnym porownaniu ciezaru.
-        // Drabinka liczona tak jak liczy ja kalkulator talerzy: gryf plus
-        // dwa razy suma strony. Literal 71.4 nie ma ogona, suma 20+5+3.4+1.15
-        // juz tak - i wlasnie taka wartosc trafiala do bazy.
-        val zOgonem = 10.0 + 2 * (20.0 + 5.0 + 3.4 + 1.15 + 1.15)
-        val drabinka = listOf(70.0, zOgonem, 72.3)
-        val w = ProgressionAdvisor.advise(
-            item(target = 70.0), listOf(outing(70.0, 12, rir = 1)),
-            drabinka, talerze, TrainingGoal.MIXED, Phase.MAINTAIN
-        )?.weightKg!!
-        assertEquals("propozycja ma byc zaokraglona", w, Math.round(w * 100.0) / 100.0, 0.0)
+        // 79,1 + 2,3 w Double to 81.39999999999999. Na ekranie tego nie widac,
+        // ale w bazie ogon zostawal i wracal przy kazdym porownaniu ciezaru.
+        val w = advise(listOf(outing(79.1, 12, rir = 1)), item(target = 79.1, step = 2.3))?.weightKg!!
+        assertEquals(81.4, w, 0.0)
     }
 
     @Test
     fun `szczyt zakresu z zapasem podnosi ciezar`() {
         val a = advise(listOf(outing(80.0, 12, rir = 1)))
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
-        assertEquals(81.4, a?.weightKg!!, 0.01)
+        assertEquals(82.0, a?.weightKg!!, 0.01)
         assertTrue(a.preselected)
     }
 
     @Test
-    fun `zapas zero nie blokuje, tylko zmniejsza skok`() {
+    fun `zapas zero nie blokuje podbicia`() {
         val zero = advise(listOf(outing(80.0, 12, rir = 0)))
-        val dwa = advise(listOf(outing(80.0, 12, rir = 2)))
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, zero?.kind)
-        assertEquals(81.4, zero?.weightKg!!, 0.01)
-        assertTrue("wiekszy zapas to wiekszy skok", dwa?.weightKg!! > zero.weightKg!!)
+        assertEquals(82.0, zero?.weightKg!!, 0.01)
     }
 
     @Test
-    fun `duzy zapas podnosi mocniej mimo niewyrobionego zakresu`() {
+    fun `duzy zapas podnosi ciezar mimo niewyrobionego zakresu`() {
         val a = advise(listOf(outing(80.0, 10, rir = 3)))
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
-        assertTrue(a?.weightKg!! > 82.0)
+        assertEquals(82.0, a?.weightKg!!, 0.01)
     }
 
     @Test
@@ -175,31 +146,22 @@ class ProgressionAdvisorTest {
         assertTrue("$brakuje", brakuje?.kind != ProgressionAdvisor.Kind.WEIGHT_UP)
     }
 
-    // ---- Duze przekroczenie zakresu ---------------------------------------
+    // ---- O ile w gore ------------------------------------------------------
 
+    /** Zapas i nadmiar powtorzen mowia, czy podniesc - o ile, mowi tylko plan. */
     @Test
-    fun `cztery razy dwadziescia to nie dwa progi`() {
-        val a = advise(listOf(outing(80.0, 20, rir = 0)))
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
-        // Rownowaznosc daje okolo 95 kg. Limit dziesieciu procent to 88.0,
-        // a najwyzszy prog mieszczacy sie pod nim to 86.8 - limit jest limitem,
-        // wiec nie przeskakujemy go zaokragleniem do najblizszego progu.
-        assertEquals(86.8, a?.weightKg!!, 0.01)
-    }
-
-    @Test
-    fun `przekroczenie rosnie, skok rosnie`() {
-        val malo = advise(listOf(outing(80.0, 12, rir = 0)))?.weightKg!!
-        val srednio = advise(listOf(outing(80.0, 15, rir = 0)))?.weightKg!!
-        val duzo = advise(listOf(outing(80.0, 20, rir = 0)))?.weightKg!!
-        assertTrue("$malo < $srednio", malo < srednio)
-        assertTrue("$srednio <= $duzo", srednio <= duzo)
-    }
-
-    @Test
-    fun `nigdy wiecej niz dziesiec procent naraz`() {
-        val a = advise(listOf(outing(80.0, 30, rir = 0)))
-        assertTrue(a?.weightKg!! <= 88.0)
+    fun `propozycja to jeden skok z planu`() {
+        listOf(12, 15, 20, 30).forEach { powt ->
+            listOf(0, 1, 2, 4).forEach { zapas ->
+                val a = advise(listOf(outing(80.0, powt, rir = zapas)))
+                assertEquals("$powt/$zapas", ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
+                assertEquals("$powt/$zapas", 82.0, a?.weightKg!!, 0.0)
+            }
+        }
+        val talerzyk = advise(listOf(outing(35.0, 13, rir = 1), outing(35.0, 12, rir = 1)), item(target = 35.0, step = 1.15))
+        assertEquals(36.15, talerzyk?.weightKg!!, 0.0)
+        val hantle = advise(List(2) { outing(20.0, 12, rir = 1) }, item(target = 20.0, step = 2.5))
+        assertEquals(22.5, hantle?.weightKg!!, 0.0)
     }
 
     // ---- Gruby prog ciezaru -----------------------------------------------
@@ -209,14 +171,13 @@ class ProgressionAdvisorTest {
         // 15/12/12 na 16,8 kg: z rownowaznosci osiem powtorzen na 18,6 kg,
         // czyli w zakresie. Dotad skok ponad piec procent zawsze przegrywal
         // z wydluzaniem zakresu.
-        val para = listOf(16.8, 18.6, 20.4)
         val teraz = ProgressionAdvisor.Outing(
             listOf(15, 12, 12).mapIndexed { i, r ->
                 SetEntry(sessionId = 1, exerciseId = 1, setIndex = i,
                     weightKg = 16.8, reps = r, rir = 1, doneAt = 0)
             }
         )
-        val a = advise(listOf(teraz), item = item(sets = 3, target = 16.8), ladder = para)
+        val a = advise(listOf(teraz), item = item(sets = 3, target = 16.8, step = 1.8))
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
         assertEquals(18.6, a?.weightKg!!, 0.01)
         assertTrue(a.preselected)
@@ -227,11 +188,9 @@ class ProgressionAdvisorTest {
         // Rowne 3 x 12 na granicy (zapas 0): na 20,4 kg wychodza cztery
         // powtorzenia, a zaczac wolno od szesciu. Dotad od razu szla seria,
         // a powtorzenia - jedyne, co przybliza do skoku - nie rosly wcale.
-        val para = listOf(16.8, 20.4)
         val a = advise(
             listOf(outing(16.8, 12, n = 3, rir = 0)),
-            item = item(sets = 3, target = 16.8),
-            ladder = para
+            item = item(sets = 3, target = 16.8, step = 3.6)
         )
         assertEquals(ProgressionAdvisor.Kind.REPS_UP, a?.kind)
         assertEquals(14, a?.repsTo)
@@ -244,8 +203,7 @@ class ProgressionAdvisorTest {
         // ciezarze wolno zaczynac od szesciu.
         val a = advise(
             listOf(outing(16.8, 12, n = 3, rir = 0)),
-            item = item(sets = 3, target = 16.8),
-            ladder = listOf(16.8, 18.6, 20.4)
+            item = item(sets = 3, target = 16.8, step = 1.8)
         )
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
         assertEquals(18.6, a?.weightKg!!, 0.01)
@@ -255,8 +213,7 @@ class ProgressionAdvisorTest {
     fun `przepasc 10 na 18 kg tez idzie powtorzeniami`() {
         val a = advise(
             listOf(outing(10.0, 12, n = 3, rir = 1)),
-            item = item(sets = 3, target = 10.0),
-            ladder = listOf(10.0, 18.0)
+            item = item(sets = 3, target = 10.0, step = 8.0)
         )
         assertEquals(ProgressionAdvisor.Kind.REPS_UP, a?.kind)
         assertEquals(14, a?.repsTo)
@@ -268,8 +225,7 @@ class ProgressionAdvisorTest {
         // do 18 dalej daleko. Powtorzenia wyczerpane, dochodzi seria.
         val a = advise(
             listOf(outing(10.0, 15, n = 3, rir = 1)),
-            item = item(sets = 3, target = 10.0, to = 15),
-            ladder = listOf(10.0, 18.0)
+            item = item(sets = 3, target = 10.0, to = 15, step = 8.0)
         )
         assertEquals(ProgressionAdvisor.Kind.SET_UP, a?.kind)
         assertEquals(4, a?.sets)
@@ -279,9 +235,8 @@ class ProgressionAdvisorTest {
     fun `most przez przepasc konczy sie skokiem i powrotem zakresu`() {
         // Zakres wydluzony na czas przepasci do 8-14. Przy 3 x 13 jest juz
         // osiem powtorzen na 18,6 kg - skok, choc 14 nie zostalo dobite.
-        val para = listOf(16.8, 18.6, 20.4)
-        val pozycja = item(sets = 3, target = 16.8, to = 14)
-        val a = advise(listOf(outing(16.8, 13, n = 3, rir = 1)), item = pozycja, ladder = para)
+        val pozycja = item(sets = 3, target = 16.8, to = 14, step = 1.8)
+        val a = advise(listOf(outing(16.8, 13, n = 3, rir = 1)), item = pozycja)
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
         assertEquals(18.6, a?.weightKg!!, 0.01)
         assertEquals("zakres wraca do dwunastu", 12, a.repsTo)
@@ -299,8 +254,7 @@ class ProgressionAdvisorTest {
         // Lydki 15-20: wydluzony zakres jest wyborem, nie przejsciem.
         val a = advise(
             listOf(outing(16.8, 20, n = 3, rir = 1)),
-            item = item(sets = 3, target = 16.8, from = 15, to = 20),
-            ladder = listOf(16.8, 18.6, 20.4)
+            item = item(sets = 3, target = 16.8, from = 15, to = 20, step = 1.8)
         )
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
         assertNull(a?.repsTo)
@@ -308,11 +262,9 @@ class ProgressionAdvisorTest {
 
     @Test
     fun `dla sily nie dokladamy serii`() {
-        val para = listOf(16.8, 18.6, 20.4)
         val a = advise(
             listOf(outing(16.8, 12, n = 3, rir = 1)),
-            item = item(sets = 3, target = 16.8),
-            ladder = para,
+            item = item(sets = 3, target = 16.8, step = 1.8),
             goal = TrainingGoal.STRENGTH
         )
         assertTrue(a?.kind != ProgressionAdvisor.Kind.SET_UP)
@@ -389,9 +341,9 @@ class ProgressionAdvisorTest {
         val z = { d: Int, rir: Int -> dnia(d, 80.0, 10, rir = rir) }
         val historia = listOf(z(42, 2), z(35, 2), z(28, 1), z(21, 1), z(14, 0), z(7, 0), z(0, 0))
         assertEquals("zapas rosl - bylo coraz lzej", ProgressionAdvisor.Kind.REPS_GOAL,
-            ProgressionAdvisor.advise(item(), historia, barbell, talerze, TrainingGoal.MIXED, Phase.BULK)?.kind)
+            ProgressionAdvisor.advise(item(), historia, TrainingGoal.MIXED, Phase.BULK)?.kind)
         assertEquals("zapas bez zmiennosci nic nie mowi", ProgressionAdvisor.Kind.SET_UP,
-            ProgressionAdvisor.advise(item(), historia, barbell, talerze, TrainingGoal.MIXED, Phase.BULK, rirUseless = true)?.kind)
+            ProgressionAdvisor.advise(item(), historia, TrainingGoal.MIXED, Phase.BULK, rirUseless = true)?.kind)
     }
 
     @Test
@@ -399,27 +351,22 @@ class ProgressionAdvisorTest {
         listOf(Phase.BULK, Phase.MAINTAIN, Phase.CUT).forEach { faza ->
             val a = advise(stoi(reps = 7), phase = faza)
             assertEquals("faza $faza", ProgressionAdvisor.Kind.WEIGHT_DOWN, a?.kind)
-            // 90% z 80 to 72, ale z tych talerzy złożysz 72,3 - gołe 72 stawało
-            // w planie jako ciężar, którego nie ma na gryfie.
-            assertEquals(72.3, a?.weightKg!!, 0.001)
+            assertEquals(72.0, a?.weightKg!!, 0.001)
             assertTrue("zejscie ma byc odznaczone", !a.preselected)
         }
     }
 
     @Test
-    fun `zejscie na wyciagu trafia w plyte`() {
-        fun zejscie(kg: Double, g: GearItem) = ProgressionAdvisor.advise(
-            item(target = kg).copy(equipment = Equipment.CABLE, gear = g),
-            (42 downTo 0 step 7).map { dnia(it, kg, 7) }.sortedByDescending { it.at },
-            GearWeights.handy(kg, g, talerze, 20), talerze, TrainingGoal.MIXED, Phase.BULK
+    fun `zejscie idzie calymi skokami`() {
+        fun zejscie(kg: Double, skok: Double) = advise(
+            (42 downTo 0 step 7).map { dnia(it, kg, 7) }, item(target = kg, step = skok), phase = Phase.BULK
         )
-        val stos = GearItem.of(Equipment.CABLE)
-        // Bylo 31,5 - dziewiecdziesiat procent z 35, czyli miedzy plytami.
-        assertEquals(32.5, zejscie(35.0, stos)?.weightKg!!, 0.001)
-        assertEquals(32.5, zejscie(36.15, stos.copy(smallKg = 1.15))?.weightKg!!, 0.001)
-        assertEquals(90.0, zejscie(100.0, stos)?.weightKg!!, 0.001)
-        // Na najlzejszej plycie nie ma z czego zejsc, ale cisza tez nie zostaje.
-        val dol = zejscie(5.0, stos.copy(ranges = listOf(WeightRange(5.0, 80.0, 5.0))))
+        // Gole 90% z 35 to 31,5 - ciezar, ktorego na stosie nie ma.
+        assertEquals(32.5, zejscie(35.0, 2.5)?.weightKg!!, 0.001)
+        assertEquals(32.7, zejscie(36.15, 1.15)?.weightKg!!, 0.001)
+        assertEquals(90.0, zejscie(100.0, 2.5)?.weightKg!!, 0.001)
+        // Ponizej jednego skoku nie ma z czego zejsc, ale cisza tez nie zostaje.
+        val dol = zejscie(5.0, 5.0)
         assertNotNull(dol)
         assertTrue("$dol", dol?.kind != ProgressionAdvisor.Kind.WEIGHT_DOWN)
     }
@@ -445,10 +392,10 @@ class ProgressionAdvisorTest {
 
     @Test
     fun `na masie przy wadze, ktora nie rosnie, najpierw jedzenie`() {
-        val a = ProgressionAdvisor.advise(item(), stoi(), barbell, talerze, TrainingGoal.MIXED, Phase.BULK, weightFlat = true)
+        val a = ProgressionAdvisor.advise(item(), stoi(), TrainingGoal.MIXED, Phase.BULK, weightFlat = true)
         assertEquals(ProgressionAdvisor.Kind.HOLD, a?.kind)
         assertTrue(a!!.reason, a.reason.contains("250 kcal"))
-        val utrzymanie = ProgressionAdvisor.advise(item(), stoi(), barbell, talerze, TrainingGoal.MIXED, Phase.MAINTAIN, weightFlat = true)
+        val utrzymanie = ProgressionAdvisor.advise(item(), stoi(), TrainingGoal.MIXED, Phase.MAINTAIN, weightFlat = true)
         assertEquals("przy utrzymaniu waga ma stac", ProgressionAdvisor.Kind.SET_UP, utrzymanie?.kind)
     }
 
@@ -550,7 +497,7 @@ class ProgressionAdvisorTest {
 
     @Test
     fun `bez dokladania ciezaru szczyt zakresu wydluza zakres`() {
-        // Prog jest drobny (80 -> 81,4), wiec zwykle poszedlby ciezar.
+        // Prog jest drobny (80 -> 82), wiec zwykle poszedlby ciezar.
         val a = advise(
             listOf(outing(80.0, 10, rir = 1)),
             item = item(to = 10, progress = ProgressMode.NO_WEIGHT)
@@ -623,78 +570,81 @@ class ProgressionAdvisorTest {
             item = item(progress = ProgressMode.NO_REPS)
         )
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
-        assertEquals(81.4, a?.weightKg!!, 0.01)
+        assertEquals(82.0, a?.weightKg!!, 0.01)
     }
 
     @Test
     fun `bez dokladania powtorzen gruby prog idzie w ciezar, nie w zakres`() {
         // W trybie pelnym ten sam uklad wydluza zakres - patrz testy przepasci.
         // Prog 20,4, bo na 18,6 wychodzi siedem powtorzen i skok idzie od razu.
-        val para = listOf(16.8, 20.4)
-        val pozycja = item(sets = 3, target = 16.8, progress = ProgressMode.NO_REPS)
+        val pozycja = item(sets = 3, target = 16.8, progress = ProgressMode.NO_REPS, step = 3.6)
 
         // Skok o dwadziescia procent wymaga potwierdzenia z drugiej sesji -
         // do tego czasu karta mowi, ze czekamy, zamiast milczec.
-        val raz = advise(listOf(outing(16.8, 12, n = 3, rir = 0)), item = pozycja, ladder = para)
+        val raz = advise(listOf(outing(16.8, 12, n = 3, rir = 0)), item = pozycja)
         assertEquals("jedna sesja na szczycie to za malo na taki skok",
             ProgressionAdvisor.Kind.HOLD, raz?.kind)
 
         val dwa = advise(
             List(2) { outing(16.8, 12, n = 3, rir = 0) },
-            item = pozycja, ladder = para
+            item = pozycja
         )
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, dwa?.kind)
         assertEquals(20.4, dwa?.weightKg!!, 0.01)
         assertTrue("skok ponad limit przychodzi odznaczony", !dwa.preselected)
     }
 
+    /** Przykład z docs/progresja.md, krok 3 - razem z nim się zmienia. */
     @Test
-    fun `bez dokladania powtorzen i bez wyzszego progu dochodzi seria`() {
-        val sufit = listOf(15.0, 16.8)
-        val a = advise(
-            List(2) { outing(16.8, 12, n = 3, rir = 1) },
-            item = item(sets = 3, target = 16.8, progress = ProgressMode.NO_REPS),
-            ladder = sufit
+    fun `przy sile gruby skok przechodzi dopiero po duzym przekroczeniu celu`() {
+        fun po(reps: Int, cel: Int = 10) = advise(
+            List(2) { outing(40.0, reps, n = 3, rir = 1) },
+            item(sets = 3, target = 40.0, to = cel, step = 2.5),
+            goal = TrainingGoal.STRENGTH
         )
-        assertEquals("nie ma ciezaru do dolozenia, a powtorzen nie wolno",
-            ProgressionAdvisor.Kind.SET_UP, a?.kind)
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, po(14)?.kind)
+        assertEquals(42.5, po(14)?.weightKg!!, 0.01)
+        assertEquals(ProgressionAdvisor.Kind.REPS_UP, po(10)?.kind)
+        assertEquals(12, po(10)?.repsTo)
+        assertEquals("od dwunastu nie ma czego wydluzac", null, po(12, cel = 12))
     }
 
-    // ---- Talerze wyczerpane -----------------------------------------------
+    // ---- Bez skoku --------------------------------------------------------
 
-    private val sufit = listOf(15.0, 16.8)
+    private fun bezSkoku(to: Int = 12, tryb: ProgressMode = ProgressMode.ALL) =
+        item(sets = 3, target = 16.8, to = to, progress = tryb, step = null)
 
     @Test
-    fun `koniec talerzy na szczycie zakresu wydluza zakres ponad dwanascie`() {
+    fun `bez skoku rosna powtorzenia, nie ciezar`() {
         // Dwanascie to granica wtedy, gdy ciezar moze rosnac. Tu nie moze.
-        val a = advise(
-            listOf(outing(16.8, 12, n = 3, rir = 1)),
-            item = item(sets = 3, target = 16.8), ladder = sufit
-        )
+        val a = advise(List(2) { outing(16.8, 12, n = 3, rir = 3) }, bezSkoku())
         assertEquals(ProgressionAdvisor.Kind.REPS_UP, a?.kind)
         assertEquals(14, a?.repsTo)
-        assertTrue(a!!.preselected)
+        assertTrue(a!!.reason, a.reason.contains("nie ma ustawionego skoku"))
     }
 
     @Test
-    fun `koniec talerzy i zakres do pietnastu doklada serie`() {
-        val a = advise(
-            listOf(outing(16.8, 15, n = 3, rir = 1)),
-            item = item(sets = 3, target = 16.8, to = 15), ladder = sufit
-        )
+    fun `bez skoku i bez wpisanego ciezaru tez rosna powtorzenia`() {
+        val a = advise(List(2) { outing(40.0, 12, n = 3, rir = 1) }, item(sets = 3, target = 0.0, step = null))
+        assertEquals(ProgressionAdvisor.Kind.REPS_UP, a?.kind)
+        assertEquals(14, a?.repsTo)
+    }
+
+    @Test
+    fun `bez skoku i przy zakresie do pietnastu dochodzi seria`() {
+        val a = advise(listOf(outing(16.8, 15, n = 3, rir = 1)), bezSkoku(to = 15))
         assertEquals(ProgressionAdvisor.Kind.SET_UP, a?.kind)
         assertEquals(4, a?.sets)
+        val bezPowtorzen = advise(List(2) { outing(16.8, 12, n = 3, rir = 1) }, bezSkoku(tryb = ProgressMode.NO_REPS))
+        assertEquals("ciezar bez skoku, a powtorzen nie wolno", ProgressionAdvisor.Kind.SET_UP, bezPowtorzen?.kind)
     }
 
     @Test
-    fun `koniec talerzy w srodku zakresu daje cel powtorzen`() {
-        // Zapas 3+ zwykle podbija ciezar - ale nie ma czego dolozyc.
-        val a = advise(
-            listOf(outing(16.8, 10, n = 3, rir = 3)),
-            item = item(sets = 3, target = 16.8), ladder = sufit
-        )
+    fun `bez skoku duzy zapas daje cel powtorzen, a nie obietnice ciezaru`() {
+        val a = advise(listOf(outing(16.8, 10, n = 3, rir = 3)), bezSkoku())
         assertEquals(ProgressionAdvisor.Kind.REPS_GOAL, a?.kind)
         assertEquals(11, a?.repsTo)
+        assertTrue(a!!.reason, !a.reason.contains("Ciężar pójdzie"))
     }
 
     @Test
@@ -703,6 +653,9 @@ class ProgressionAdvisorTest {
             ProgressionAdvisor.stillFits(
                 item(progress = tryb).copy(advice = StoredAdvice(kind = rodzaj.name))
             )
+        assertTrue("bez skoku nie ma juz o ile podniesc", !ProgressionAdvisor.stillFits(
+            item(step = null).copy(advice = StoredAdvice(kind = ProgressionAdvisor.Kind.WEIGHT_UP.name))
+        ))
         assertTrue(!czeka(ProgressionAdvisor.Kind.WEIGHT_UP, ProgressMode.NO_WEIGHT))
         assertTrue(czeka(ProgressionAdvisor.Kind.WEIGHT_UP, ProgressMode.NO_REPS))
         assertTrue(!czeka(ProgressionAdvisor.Kind.REPS_UP, ProgressMode.NO_REPS))
@@ -763,59 +716,18 @@ class ProgressionAdvisorTest {
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
     }
 
-    // ---- Ciezar dowolny ---------------------------------------------------
-
-    @Test
-    fun `bez drabinki ciezar rosnie plynnie`() {
-        val a = advise(listOf(outing(40.0, 12, rir = 1)), ladder = emptyList(),
-            item = item(target = 40.0))
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
-        assertTrue(a?.weightKg!! > 40.0)
-        assertTrue("limit pieciu procent", a.weightKg!! <= 42.1)
-    }
-    // ---- Drabinka, jaka naprawde dostaje doradca -------------------------
-
-    /**
-     * Powyzsze testy karmia doradce **wszystkimi** osiagalnymi progami, zeby
-     * sprawdzic same reguly przycinania. Aplikacja podaje mu wezszy zestaw:
-     * tylko progi, ktore da sie zlozyc bez rozkladania sztangi. Ten test
-     * przechodzi cala droge - kalkulator talerzy, potem doradca - i pilnuje,
-     * zeby na wyjsciu nie bylo ciezaru wymagajacego przelozenia kompletu.
-     */
-    @Test
-    fun `propozycja trzyma sie progow, ktore da sie zlozyc miedzy seriami`() {
-        val sprzet = Inventory(
-            barKg = 10.0,
-            plates = listOf(
-                Plate(kg = 10.0, count = 4),
-                Plate(kg = 5.0, count = 8),
-                Plate(kg = 3.4, count = 4),
-                Plate(kg = 1.15, count = 4)
-            )
-        )
-        val wygodne = PlateCalculator
-            .handyLadder(80.0, LoadMode.BARBELL, sprzet)
-            .map { it.totalKg }
-
-        val a = advise(listOf(outing(80.0, 12, rir = 1)), ladder = wygodne)
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
-        // Nie 81,4 kg (zdjecie piatki i trzy inne krazki), a 82,3 kg:
-        // jeden najmniejszy talerz dolozony z kazdej strony.
-        assertEquals(82.3, a?.weightKg!!, 0.01)
-    }
     // ---- Z prawdziwego treningu A z 29.10.2026 ---------------------------
 
     @Test
     fun `dwa komplety w tej samej jednostce potwierdzaja podwyzke`() {
         // Prog 4% - za gruby, zeby podniesc po jednym treningu.
-        val drabinka = listOf(50.0, 52.0, 54.0)
-        val plan = item(target = 50.0)
+        val plan = item(target = 50.0, step = 2.0)
         val b = outing(50.0, 12, rir = 1)
         val c = outing(40.0, 15, rir = 1)
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, advise(listOf(b, b), plan, drabinka)?.kind)
+        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, advise(listOf(b, b), plan)?.kind)
         // Trening innej jednostki miedzy nimi kasowal potwierdzenie za kazdym
         // razem - historia przychodzi wiec juz bez niego.
-        assertEquals(ProgressionAdvisor.Kind.HOLD, advise(listOf(b, c, b), plan, drabinka)?.kind)
+        assertEquals(ProgressionAdvisor.Kind.HOLD, advise(listOf(b, c, b), plan)?.kind)
     }
 
     /**
@@ -829,21 +741,8 @@ class ProgressionAdvisorTest {
     @Test
     fun `duze przekroczenie zakresu nie czeka na potwierdzenie`() {
         // Przysiad: plan 81,4 kg, 4 x 8-12. Zrobione 20, 18, 18, 18 przy
-        // zapasie 2, 2, 1, 0. Nastepny wygodny prog to 84,6 kg, czyli 3,9% -
-        // powyzej progu 3%, wiec stara regula kazala czekac.
-        val sprzet = Inventory(
-            barKg = 10.0,
-            plates = listOf(
-                Plate(kg = 10.0, count = 4),
-                Plate(kg = 5.0, count = 8),
-                Plate(kg = 3.4, count = 4),
-                Plate(kg = 1.15, count = 4)
-            )
-        )
-        val drabinka = PlateCalculator
-            .handyLadder(81.4, LoadMode.BARBELL, sprzet)
-            .map { it.totalKg }
-
+        // zapasie 2, 2, 1, 0. Skok 3,2 kg to 3,9% - powyzej progu 3%,
+        // wiec stara regula kazala czekac.
         val teraz = ProgressionAdvisor.Outing(
             listOf(20 to 2, 18 to 2, 18 to 1, 18 to 0).mapIndexed { i, (reps, rir) ->
                 SetEntry(
@@ -857,8 +756,8 @@ class ProgressionAdvisorTest {
         val poprzednio = outing(81.4, 10)
 
         val a = ProgressionAdvisor.advise(
-            item(target = 81.4), listOf(teraz, poprzednio), drabinka,
-            talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
+            item(target = 81.4, step = 3.2), listOf(teraz, poprzednio),
+            TrainingGoal.HYPERTROPHY, Phase.BULK
         )
         assertNotNull("przy 20 powtorzeniach na 12 musi byc propozycja", a)
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a!!.kind)
@@ -883,8 +782,8 @@ class ProgressionAdvisorTest {
             }
         )
         val a = ProgressionAdvisor.advise(
-            item(sets = 3, target = 36.8), listOf(teraz), barbell,
-            talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
+            item(sets = 3, target = 36.8), listOf(teraz),
+            TrainingGoal.HYPERTROPHY, Phase.BULK
         )
         assertNotNull("trenowanie ciezej niz plan musi cos dac", a)
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a!!.kind)
@@ -905,8 +804,8 @@ class ProgressionAdvisorTest {
             }
         )
         val a = ProgressionAdvisor.advise(
-            item(sets = 3, target = 72.3), listOf(teraz), barbell,
-            talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
+            item(sets = 3, target = 72.3), listOf(teraz),
+            TrainingGoal.HYPERTROPHY, Phase.BULK
         )
         assertTrue("ponizej progu startu nie podciagamy",
             a?.kind != ProgressionAdvisor.Kind.WEIGHT_UP)
@@ -914,10 +813,8 @@ class ProgressionAdvisorTest {
 
     // ---- Z prawdziwego treningu B z 14.12.2026 (SPEC-004) ----------------
 
-    private val hantle = listOf(25.0, 26.8, 30.0, 31.8)
-
     private fun skos(vararg reps: Int) = advise(
-        listOf(sets(30.0, *reps)), item = item(target = 26.8), ladder = hantle, phase = Phase.BULK
+        listOf(sets(30.0, *reps)), item = item(target = 26.8, step = 1.8), phase = Phase.BULK
     )
 
     @Test
@@ -948,7 +845,7 @@ class ProgressionAdvisorTest {
         // Dwie proby na 30 kg i dwie serie na 26,8 to jeszcze nie trenowanie na 30.
         val a = advise(
             listOf(ProgressionAdvisor.Outing(sets(30.0, 8, 8).sets + sets(26.8, 8, 8).sets)),
-            item = item(target = 26.8), ladder = hantle, phase = Phase.BULK
+            item = item(target = 26.8, step = 1.8), phase = Phase.BULK
         )
         assertTrue("$a", a?.kind != ProgressionAdvisor.Kind.WEIGHT_UP)
     }
@@ -969,7 +866,7 @@ class ProgressionAdvisorTest {
     fun `bez dokladania ciezaru cel nie obiecuje zmiany planu`() {
         val a = advise(
             listOf(sets(30.0, 7, 6, 5, 5)),
-            item = item(target = 26.8, progress = ProgressMode.NO_WEIGHT), ladder = hantle
+            item = item(target = 26.8, progress = ProgressMode.NO_WEIGHT)
         )
         assertEquals(ProgressionAdvisor.Kind.REPS_GOAL, a?.kind)
         assertTrue(a!!.reason, !a.reason.contains("wejdzie do planu"))
@@ -987,7 +884,7 @@ class ProgressionAdvisorTest {
     private fun pozycjaC(from: Int, to: Int) = PlanItem(
         id = 18, planId = 3, exerciseId = 18, position = 4,
         targetKg = 40.0, sets = 3, repsFrom = from, repsTo = to, restSec = 120,
-        equipment = Equipment.CABLE
+        equipment = Equipment.CABLE, stepKg = 2.5
     )
 
     @Test
@@ -996,60 +893,24 @@ class ProgressionAdvisorTest {
         // powtorzenia na 36 z pelnego zakresu.
         val a = ProgressionAdvisor.advise(
             pozycjaC(8, 12), listOf(wyciag(40.0, 18, 13, 11), wyciag(40.0, 16, 15, 12)),
-            emptyList(), talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
+            TrainingGoal.HYPERTROPHY, Phase.BULK
         )
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
         assertTrue(a!!.weightKg!! > 40.0)
     }
 
     @Test
-    fun `wyciag dostaje ciezar ze stosu, nie z procentu`() {
-        // 36 kg na uginanie i 42 kg na prostowanie - liczby, ktorych na stosie
-        // co 2,5 kg nie ma. Drabinka ta sama, po ktorej chodzi zegarek.
-        val stos35 = StepLadder.rungs(35.0, null, 20)
-        val uginanie = ProgressionAdvisor.advise(
-            pozycjaC(8, 12).copy(targetKg = 35.0),
-            listOf(wyciag(35.0, 15, 12, 12)), stos35,
-            talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
+    fun `wyciag dostaje ciezar o skok wyzszy, nie z procentu`() {
+        // Bylo 36 kg na uginanie i 42 kg na prostowanie - liczby, ktorych na
+        // stosie co 2,5 kg nie ma.
+        fun propozycja(kg: Double, skok: Double, vararg powt: Int) = ProgressionAdvisor.advise(
+            pozycjaC(8, 12).copy(targetKg = kg, stepKg = skok), List(2) { wyciag(kg, *powt) },
+            TrainingGoal.HYPERTROPHY, Phase.BULK
         )
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, uginanie?.kind)
-        assertEquals(37.5, uginanie?.weightKg!!, 0.001)
-
-        val stos40 = StepLadder.rungs(40.0, null, 20)
-        val prostowanie = ProgressionAdvisor.advise(
-            pozycjaC(8, 12), listOf(wyciag(40.0, 18, 13, 11)), stos40,
-            talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
-        )
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, prostowanie?.kind)
-        assertEquals(42.5, prostowanie?.weightKg!!, 0.001)
-    }
-
-    @Test
-    fun `propozycja na wyciagu z talerzykiem`() {
-        // 35 → 36,15 to trzy procent zamiast siedmiu - i pełna liczba
-        // w powodzie, nie „36,2", bo takiego ciężaru nikt nie ustawi.
-        val inv = Inventory(10.0, emptyList())
-        val gear = GearItem.of(Equipment.CABLE)
-        fun propozycja(g: GearItem) = ProgressionAdvisor.advise(
-            pozycjaC(8, 12).copy(targetKg = 35.0, gear = g),
-            listOf(wyciag(35.0, 12, 12, 12), wyciag(35.0, 12, 12, 12)),
-            GearWeights.handy(35.0, g, inv, 20), talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
-        )
-        val z = propozycja(gear.copy(smallKg = 1.15))
-        assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, z?.kind)
-        assertEquals(36.15, z?.weightKg!!, 0.001)
-        assertEquals(37.5, propozycja(gear)?.weightKg!!, 0.001)
-    }
-
-    @Test
-    fun `na koncu stosu powod mowi o sprzecie, nie o talerzach`() {
-        val g = GearItem.of(Equipment.CABLE).copy(ranges = listOf(WeightRange(5.0, 40.0, 5.0)))
-        val a = ProgressionAdvisor.advise(
-            pozycjaC(8, 12).copy(gear = g), listOf(wyciag(40.0, 12, 12, 12), wyciag(40.0, 12, 12, 12)),
-            GearWeights.handy(40.0, g, Inventory(10.0, emptyList()), 20), talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
-        )
-        assertEquals(ProgressionAdvisor.Kind.REPS_UP, a?.kind)
-        assertTrue(a!!.reason, a.reason.contains("na tym sprzęcie") && !a.reason.contains("talerz"))
+        assertEquals(37.5, propozycja(35.0, 2.5, 15, 12, 12)?.weightKg!!, 0.001)
+        assertEquals(42.5, propozycja(40.0, 2.5, 18, 13, 11)?.weightKg!!, 0.001)
+        // I pelna liczba w powodzie, nie „36,2", bo takiego ciezaru nikt nie ustawi.
+        assertEquals(36.15, propozycja(35.0, 1.15, 12, 12, 12)?.weightKg!!, 0.001)
     }
 
     // ---- Z prawdziwego treningu B z 28.11.2026 ---------------------------
@@ -1067,10 +928,9 @@ class ProgressionAdvisorTest {
     fun `prostowanie na 30 kg przy planie 27,5 podciaga plan, nie mowi o skoku`() {
         // Karta mowila "duzy skok 30 → 32,5 kg - rosna powtorzenia" i zostawiala
         // w planie 27,5. Na 30 kg poszlo w zakresie, wiec plan ma stanac na 30.
-        val stos = StepLadder.rungs(27.5, null, 20)
         val a = ProgressionAdvisor.advise(
-            pozycjaC(8, 12).copy(targetKg = 27.5), listOf(wyciag(30.0, 13, 12, 10, 8)), stos,
-            talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
+            pozycjaC(8, 12).copy(targetKg = 27.5), listOf(wyciag(30.0, 13, 12, 10, 8)),
+            TrainingGoal.HYPERTROPHY, Phase.BULK
         )
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
         assertEquals(30.0, a?.weightKg!!, 0.001)
@@ -1081,11 +941,9 @@ class ProgressionAdvisorTest {
         // 3 x 12 na 16,8 kg przy planie 15: na 20,4 wychodza cztery powtorzenia,
         // wiec skok za duzy - ale zakresu nie wydluzamy na ciezarze, ktorego
         // w planie nie ma.
-        val para = listOf(15.0, 16.8, 20.4)
         val a = advise(
             listOf(outing(16.8, 12, n = 3, rir = 0)),
-            item = item(sets = 3, target = 15.0),
-            ladder = para
+            item = item(sets = 3, target = 15.0, step = 3.6)
         )
         assertEquals(ProgressionAdvisor.Kind.WEIGHT_UP, a?.kind)
         assertEquals(16.8, a?.weightKg!!, 0.001)
@@ -1096,8 +954,10 @@ class ProgressionAdvisorTest {
     fun `prostowanie 18-13-11 przy zakresie do 15 mowi o spadku tonazu`() {
         // Poprzednio 16/15/12, czyli 43 powtorzenia na 40 kg - teraz 42.
         val a = ProgressionAdvisor.advise(
-            pozycjaC(10, 15), listOf(wyciag(40.0, 18, 13, 11), wyciag(40.0, 16, 15, 12)),
-            emptyList(), talerze, TrainingGoal.HYPERTROPHY, Phase.BULK
+            // Skok 2 kg to rowne 5%, czyli jeszcze nie przepasc, przy ktorej
+            // ciezar sprawdza sie juz od dwunastu powtorzen.
+            pozycjaC(10, 15).copy(stepKg = 2.0), listOf(wyciag(40.0, 18, 13, 11), wyciag(40.0, 16, 15, 12)),
+            TrainingGoal.HYPERTROPHY, Phase.BULK
         )
         assertEquals(ProgressionAdvisor.Kind.HOLD, a?.kind)
         assertTrue(a!!.reason, a.reason.contains("o 2% mniej"))

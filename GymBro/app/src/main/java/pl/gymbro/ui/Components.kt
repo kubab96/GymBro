@@ -36,13 +36,12 @@ import pl.gymbro.gym.Loading
  * kciukiem jednej ręki, często w ruchu. Stąd 56 dp na przycisk: to minimum,
  * w które trafia się bez patrzenia.
  *
- * Co dokładnie znaczy krok, decyduje miejsce wywołania. Przy sprzęcie ładowanym
- * talerzami to następny próg możliwy do złożenia, przy wyciągu - stały przyrost.
+ * Co dokładnie znaczy krok, decyduje miejsce wywołania. Przy ciężarze to skok
+ * ustawiony przy ćwiczeniu w planie.
  *
  * [onLabelClick] robi z samej liczby przycisk: dotknięcie otwiera wpisanie
  * wartości wprost. Potrzebne tam, gdzie krok nie trafia we wszystko -
- * stos wyciągu z progami co 5,67 kg mija każdą okrągłą liczbę, a do 28,4 kg
- * nie dało się dojść plusem z żadnej strony.
+ * z 35 kg przy skoku 2,5 nie da się dojść plusem do 36,15.
  */
 @Composable
 internal fun Stepper(

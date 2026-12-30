@@ -46,7 +46,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.Plan
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.PlanRepository
@@ -54,7 +53,6 @@ import pl.gymbro.data.PlanLibrary
 import pl.gymbro.data.PlanLibrary.Level
 import pl.gymbro.data.Program
 import pl.gymbro.data.ProgramRepository
-import pl.gymbro.data.UserProfile
 import pl.gymbro.gym.Loading
 
 /** Kroki kreatora nowego planu, z obu ścieżek. */
@@ -87,8 +85,6 @@ private const val ANY = 0
  */
 @Composable
 fun PlanLibraryScreen(
-    profile: UserProfile,
-    inventory: Inventory,
     onBack: () -> Unit,
     onFinished: (programId: Long, fromTemplate: Boolean) -> Unit
 ) {
@@ -101,7 +97,6 @@ fun PlanLibraryScreen(
     var created by remember { mutableStateOf<Program?>(null) }
     var days by rememberSaveable { mutableStateOf<Int?>(null) }
     var level by rememberSaveable { mutableStateOf<Level?>(null) }
-    var showAll by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var detail by remember { mutableStateOf<PlanLibrary.ProgramTemplate?>(null) }
 
@@ -203,8 +198,6 @@ fun PlanLibraryScreen(
             title = "Własny plan",
             stepOffset = 2,
             totalSteps = 4,
-            profile = profile,
-            inventory = inventory,
             onCancel = ::leaveUnits,
             onDone = ::leaveUnits
         )
@@ -220,8 +213,6 @@ fun PlanLibraryScreen(
         UnitEditorScreen(
             draft = draft,
             programId = draftId,
-            profile = profile,
-            inventory = inventory,
             header = {
                 StepHeader(title, index, 4, ::cancel)
                 Text(
@@ -343,12 +334,9 @@ fun PlanLibraryScreen(
                 }
 
                 WizardStep.LIST -> PlanListStep(
-                    profile = profile,
                     days = days?.takeIf { it != ANY },
                     level = level,
                     onLevel = { level = it },
-                    showAll = showAll,
-                    onShowAll = { showAll = it },
                     query = query,
                     onQuery = { query = it },
                     onOpen = { detail = it; step = WizardStep.DETAIL },
@@ -362,7 +350,6 @@ fun PlanLibraryScreen(
                     } else {
                         PlanDetailStep(
                             template = tpl,
-                            profile = profile,
                             draft = draftUnits.takeIf { draftId != null },
                             onUnit = { i -> openUnit(tpl, i) },
                             onPick = {
@@ -412,27 +399,23 @@ private fun deleteDraft(repo: ProgramRepository, id: Long) {
 // ---- Krok: lista planów ---------------------------------------------------
 
 /**
- * Plany na wybraną liczbę dni, z filtrami poziomu i sprzętu.
+ * Plany na wybraną liczbę dni, z filtrem poziomu.
  *
  * Poziom jest tu filtrem, nie osobnym pytaniem: liczba dni zawęża już do
  * kilku planów, a przy kilku łatwiej spojrzeć niż odpowiadać.
  */
 @Composable
 private fun PlanListStep(
-    profile: UserProfile,
     days: Int?,
     level: Level?,
     onLevel: (Level?) -> Unit,
-    showAll: Boolean,
-    onShowAll: (Boolean) -> Unit,
     query: String,
     onQuery: (String) -> Unit,
     onOpen: (PlanLibrary.ProgramTemplate) -> Unit,
     onOwn: () -> Unit
 ) {
-    val gear = GearMode(profile)
-    val match = remember(days, level, showAll, query, profile) {
-        PlanLibrary.match(days, level, gear.fits(showAll), query)
+    val match = remember(days, level, query) {
+        PlanLibrary.match(days, level, query)
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
@@ -448,7 +431,6 @@ private fun PlanListStep(
                 selected = level,
                 onSelect = onLevel
             )
-            GearModeRow(gear = gear, showAll = showAll, onShowAll = onShowAll, what = "plany")
             Spacer(Modifier.height(6.dp))
             SearchField(query, onQuery, "Zawęź: nazwa, ćwiczenie, partia")
             relaxNote(match, days, level)?.let {
@@ -471,7 +453,7 @@ private fun PlanListStep(
         }
 
         items(match.plans, key = { it.name }) { template ->
-            ProgramTemplateCard(template, profile) { onOpen(template) }
+            ProgramTemplateCard(template) { onOpen(template) }
         }
 
         item(key = "wlasny") {
@@ -519,7 +501,6 @@ private data class DetailRow(val name: String, val prescription: String)
 @Composable
 private fun PlanDetailStep(
     template: PlanLibrary.ProgramTemplate,
-    profile: UserProfile,
     draft: List<Pair<Plan, List<PlanItem>>>?,
     onUnit: (Int) -> Unit,
     onPick: () -> Unit
@@ -558,7 +539,6 @@ private fun PlanDetailStep(
             TemplatePills(template, Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(10.dp))
             Text(template.description, style = MaterialTheme.typography.bodyMedium)
-            MissingGear(template.units, profile)
 
             GroupLabel("Jednostki")
             units.forEachIndexed { i, (name, note, rows) ->
@@ -650,70 +630,9 @@ private fun TemplatePills(t: PlanLibrary.ProgramTemplate, modifier: Modifier = M
     }
 }
 
-/**
- * Która ścieżka doboru sprzętu obowiązuje - wynika wyłącznie z Profilu.
- *
- * limited: czy jest lista sprzętu (przełącznik „Dostosuj sprzęt oraz
- * obciążenia" włączony i coś na liście). Bez niej aplikacja zakłada dostęp
- * do wszystkiego.
- */
-internal class GearMode(private val profile: UserProfile) {
-    val limited: Boolean = profile.ownedEquipment != null
-
-    /** Filtr do wyszukiwarki; null znaczy „niczego nie odsiewaj". */
-    fun fits(showAll: Boolean): pl.gymbro.data.ExerciseFilter? =
-        if (limited && !showAll) profile::canDoExercise else null
-}
-
-/**
- * Przełącznik „pokaż wszystkie" przy liście sprzętu w Profilu.
- *
- * Na ścieżce prostej (bez listy) go nie ma - pokazuje się wszystko i nie
- * ma czego przełączać.
- */
-@Composable
-internal fun GearModeRow(
-    gear: GearMode,
-    showAll: Boolean,
-    onShowAll: (Boolean) -> Unit,
-    /** „plany", „jednostki", „ćwiczenia" - do zdania przy przełączniku. */
-    what: String
-) {
-    if (!gear.limited) return
-    // Jeden przycisk-filtr, jak poziomy obok. Był tu przełącznik z dwiema
-    // linijkami objaśnienia, który zajmował więcej miejsca niż pierwszy plan
-    // na liście. Włączony znaczy „tylko mój sprzęt", bo tak brzmi domyślny
-    // stan, który widać po wejściu.
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        val napis = "Tylko mój sprzęt"
-        if (!showAll) {
-            Button(
-                onClick = { onShowAll(true) },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-            ) {
-                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(napis, style = MaterialTheme.typography.labelLarge)
-            }
-        } else {
-            OutlinedButton(
-                onClick = { onShowAll(false) },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-            ) { Text(napis, style = MaterialTheme.typography.labelLarge) }
-        }
-        Text(
-            if (showAll) "wszystkie $what" else "",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterVertically).padding(start = 10.dp)
-        )
-    }
-}
-
 @Composable
 private fun ProgramTemplateCard(
     template: PlanLibrary.ProgramTemplate,
-    profile: UserProfile,
     onClick: () -> Unit
 ) {
     AppCard(Modifier.padding(vertical = 4.dp), onClick = onClick) {
@@ -737,7 +656,6 @@ private fun ProgramTemplateCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp)
                 )
-                MissingGear(template.units, profile)
             }
             Icon(
                 Icons.Filled.ChevronRight, contentDescription = null,
@@ -745,24 +663,4 @@ private fun ProgramTemplateCard(
             )
         }
     }
-}
-
-/**
- * Ostrzeżenie o sprzęcie, którego nie ma na liście w Profilu.
- *
- * Tylko przy dostosowanym sprzęcie - przy pełnej siłowni `canDo` zawsze
- * odpowiada „tak" i linijki nie ma. Ostrzega, nie blokuje: lista w Profilu
- * bywa niepełna, a plan da się po dodaniu przerobić.
- */
-@Composable
-private fun MissingGear(units: List<PlanLibrary.UnitTemplate>, profile: UserProfile) {
-    val brak = PlanLibrary.missingFor(units, profile)
-    if (brak.isEmpty()) return
-    Text(
-        "Brakuje Ci: " +
-            brak.joinToString(", "),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.tertiary,
-        modifier = Modifier.padding(top = 4.dp)
-    )
 }

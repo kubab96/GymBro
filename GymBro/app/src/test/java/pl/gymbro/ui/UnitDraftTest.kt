@@ -68,7 +68,7 @@ class UnitDraftTest {
 
     @Test
     fun `zastosowana propozycja zmienia ciezar i gasnie w szkicu`() {
-        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)))
+        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)).copy(stepKg = 2.5))
         assertEquals(1, d.pendingAdvice)
         d.accept(d.items[0])
         assertEquals(62.5, d.items[0].targetKg, 0.001)
@@ -79,7 +79,7 @@ class UnitDraftTest {
 
     @Test
     fun `pominieta propozycja nie zmienia liczb`() {
-        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)))
+        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)).copy(stepKg = 2.5))
         d.skip(d.items[0])
         assertEquals(60.0, d.items[0].targetKg, 0.001)
         assertNull(d.items[0].advice)
@@ -87,7 +87,7 @@ class UnitDraftTest {
 
     @Test
     fun `wylaczenie dokladania ciezaru zdejmuje propozycje wiekszego ciezaru`() {
-        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)))
+        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)).copy(stepKg = 2.5))
         d.update(d.items[0].copy(progress = ProgressMode.NO_WEIGHT))
         assertNull(d.items[0].advice)
     }
@@ -120,5 +120,40 @@ class UnitDraftTest {
         val d = draft(item(1))
         d.add(listOf(Exercise(id = 50, name = "Wiosłowanie", equipment = Equipment.BARBELL, muscleGroup = "plecy")))
         assertEquals("plecy", d.items.last().muscleGroup)
+    }
+
+    // ---- Skok ciężaru (.ai/specs/SPEC-013-2026-12-30-progresja-przy-cwiczeniu.md) ----
+
+    @Test
+    fun `skok nalezy do pozycji planu, nie do cwiczenia`() {
+        // To samo ćwiczenie w dwóch jednostkach: zmiana w jednej nie rusza drugiej.
+        val cw = Exercise(id = 50, name = "Prostowanie", equipment = Equipment.CABLE, muscleGroup = "triceps", stepKg = 1.25)
+        val a = draft().apply { add(listOf(cw)) }
+        val b = UnitDraft(plan.copy(id = 8, name = "B")).apply { load(emptyList(), plan.copy(id = 8, name = "B")); add(listOf(cw)) }
+        a.update(a.items[0].copy(stepKg = 1.15))
+        assertEquals(1.15, a.items[0].stepKg!!, 0.0001)
+        assertEquals(1.25, b.items[0].stepKg!!, 0.0001)
+        // Dodane później do trzeciej jednostki dalej dostaje skok na start.
+        val c = draft().apply { add(listOf(cw)) }
+        assertEquals(1.25, c.items[0].stepKg!!, 0.0001)
+    }
+
+    @Test
+    fun `dodane cwiczenie bierze skok na start`() {
+        val d = draft()
+        d.add(
+            listOf(
+                Exercise(id = 1, name = "Przysiad", equipment = Equipment.BARBELL, muscleGroup = "nogi", stepKg = 5.0),
+                Exercise(id = 2, name = "Pompki", equipment = Equipment.BODYWEIGHT, muscleGroup = "klatka")
+            )
+        )
+        assertEquals(listOf(5.0, null), d.items.map { it.stepKg })
+    }
+
+    @Test
+    fun `wyczyszczenie skoku zdejmuje propozycje wiekszego ciezaru`() {
+        val d = draft(item(1, advice = StoredAdvice(kind = "WEIGHT_UP", weightKg = 62.5)).copy(stepKg = 2.5))
+        d.update(d.items[0].copy(stepKg = null))
+        assertNull(d.items[0].advice)
     }
 }

@@ -80,8 +80,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.gymbro.data.Cache
-import pl.gymbro.data.GymRepository
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.Plan
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.PlanRepository
@@ -123,7 +121,6 @@ fun WorkoutScreen() {
     val planRepo = remember { PlanRepository(context) }
     val sessionRepo = remember { SessionRepository(context) }
     val healthRepo = remember { HealthRepository(context) }
-    val gymRepo = remember { GymRepository(context) }
     val programRepo = remember { ProgramRepository(context) }
     val profileRepo = remember { ProfileRepository(context) }
 
@@ -142,10 +139,7 @@ fun WorkoutScreen() {
     // planu robi się teraz stamtąd, a Historia pokazuje wszystkie plany naraz,
     // więc oglądanie cudzej historii też nie potrzebuje przełączania.
     var otherPrograms by remember { mutableStateOf<List<ProgramUnits>>(emptyList()) }
-    var inventory by remember {
-        mutableStateOf(Cache.peek<Inventory>(Cache.INVENTORY))
-    }
-    var loading by remember { mutableStateOf(inventory == null) }
+    var loading by remember { mutableStateOf(activeProgram == null) }
     var session by remember { mutableStateOf<Session?>(null) }
     var states by remember { mutableStateOf<List<ExerciseState>>(emptyList()) }
     var activeIndex by remember { mutableStateOf(0) }
@@ -185,10 +179,10 @@ fun WorkoutScreen() {
         onDispose { view.keepScreenOn = false }
     }
 
-    suspend fun reload(s: Session, inv: Inventory) {
+    suspend fun reload(s: Session) {
         if (s.planId == null) return
         val loaded = withContext(Dispatchers.IO) {
-            LiveSession.load(planRepo, sessionRepo, s, inv)
+            LiveSession.load(planRepo, sessionRepo, s)
         }
         // Nowy trening poznajemy po numerze sesji - numer ćwiczenia z
         // poprzedniego treningu nie może przejść na następny.
@@ -270,17 +264,15 @@ fun WorkoutScreen() {
         Busy.track {
             // Jeden skok na wątek roboczy zamiast trzech. Każdy kosztuje przełączenie
             // kontekstu, a przy szybkim przeskakiwaniu między zakładkami to się sumuje.
-            val loadedInv = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 // Bieg nagrywany telefonem przeżywa zamknięcie aplikacji -
                 // po powrocie ekran ma go pokazać, a nie wybór jednostki.
                 PhoneTracker.restore(context.applicationContext)
-                gymRepo.inventory()
             }
-            inventory = Cache.put(Cache.INVENTORY, loadedInv)
             reloadPlanOptions()
             val active = withContext(Dispatchers.IO) { sessionRepo.active() }
             session = active
-            if (active != null) reload(active, loadedInv)
+            if (active != null) reload(active)
             loading = false
         }
     }
@@ -303,11 +295,6 @@ fun WorkoutScreen() {
         if (Refresh.version == seenRefresh) return@LaunchedEffect
         seenRefresh = Refresh.version
         reloadPlanOptions()
-        // Talerze i gryf zmienia się w Profilu. Bez tego Trening liczył
-        // załadunek ze starego zestawu aż do zamknięcia aplikacji.
-        inventory = Cache.put(
-            Cache.INVENTORY, withContext(Dispatchers.IO) { gymRepo.inventory() }
-        )
         // Trwający trening mógł zostać skasowany gdzie indziej (czyszczenie
         // historii). Bez tego dopisywalibyśmy serie do sesji, której już nie ma.
         // Czytamy sesję na nowo: mogła zostać wstrzymana z zegarka albo
@@ -318,8 +305,7 @@ fun WorkoutScreen() {
         // Seria mogła przyjść z zegarka. Bez tego ekran telefonu pokazywałby
         // stan sprzed niej, mimo że w bazie już jest.
         val live = session
-        val inv2 = inventory
-        if (live != null && inv2 != null) reload(live, inv2)
+        if (live != null) reload(live)
     }
 
     // Pilot na zegarku: stan usługi uzgadniamy przy każdej zmianie sesji.
@@ -345,8 +331,8 @@ fun WorkoutScreen() {
     // razem z ekranem.
     DisposableEffect(Unit) { onDispose { watchChanges.cancel() } }
 
-    // Seria albo pauza z zegarka: tylko trwający trening, bez planów,
-    // talerzy i historii. Pierwsze złożenie pomijamy - wczytuje start ekranu.
+    // Seria albo pauza z zegarka: tylko trwający trening, bez planów
+    // i historii. Pierwsze złożenie pomijamy - wczytuje start ekranu.
     var seenLive by remember { mutableIntStateOf(LiveRefresh.version) }
     LaunchedEffect(LiveRefresh.version) {
         if (LiveRefresh.version == seenLive) return@LaunchedEffect
@@ -354,8 +340,7 @@ fun WorkoutScreen() {
         if (session == null) return@LaunchedEffect
         session = withContext(Dispatchers.IO) { sessionRepo.active() }
         val live = session
-        val inv = inventory
-        if (live != null && inv != null) reload(live, inv)
+        if (live != null) reload(live)
     }
 
     // Historia wczytywana osobno od reszty ekranu - jedna lista dla Historii
@@ -383,13 +368,12 @@ fun WorkoutScreen() {
     }
 
     fun startPlan(plan: Plan) {
-        val inv = inventory ?: return
         scope.launch {
             val id = withContext(Dispatchers.IO) { sessionRepo.start(plan.id) }
             val s = Session(id = id, planId = plan.id, startedAt = System.currentTimeMillis())
             pickingOtherPlan = false
             session = s
-            reload(s, inv)
+            reload(s)
         }
     }
 
@@ -463,8 +447,6 @@ fun WorkoutScreen() {
         return
     }
 
-    val inv = inventory
-
     // Jeden odczyt na całe składanie. `session` to stan, który zegarek potrafi
     // wyzerować w każdej chwili (FINISH z pilota), więc `session!!` w gałęzi
     // niżej i w przyciskach było awarią czekającą na zbieg okoliczności.
@@ -473,8 +455,6 @@ fun WorkoutScreen() {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         when {
             loading -> Text("Wczytuję…", Modifier.padding(top = 16.dp))
-
-            inv == null -> Text("Brak danych o sprzęcie.", Modifier.padding(top = 16.dp))
 
             current == null -> TrainingHome(
                 pager = pager,
@@ -501,7 +481,6 @@ fun WorkoutScreen() {
                 session = current,
                 states = states,
                 activeIndex = activeIndex,
-                inventory = inv,
                 onSelect = { activeIndex = it },
                 onSaveSet = { st, w, r, rir ->
                     scope.launch {
@@ -522,21 +501,21 @@ fun WorkoutScreen() {
                             )
                         }
                         Haptics.tick(context)
-                        reload(s, inv)
+                        reload(s)
                     }
                 },
                 onDeleteSet = { id ->
                     scope.launch {
                         val s = session ?: return@launch
                         withContext(Dispatchers.IO) { sessionRepo.deleteSet(id) }
-                        reload(s, inv)
+                        reload(s)
                     }
                 },
                 onUpdateSet = { id, w, r, rir ->
                     scope.launch {
                         val s = session ?: return@launch
                         withContext(Dispatchers.IO) { sessionRepo.updateSet(id, w, r, rir) }
-                        reload(s, inv)
+                        reload(s)
                     }
                 },
                 // Wstrzymanie z telefonu tą samą drogą co z zegarka - zegarek
@@ -566,7 +545,7 @@ fun WorkoutScreen() {
                             // musi przejść zawsze.
                             runCatching {
                                 ProgressionReview.saveFor(
-                                    planRepo, sessionRepo, profileRepo, gymRepo,
+                                    planRepo, sessionRepo, profileRepo,
                                     pl.gymbro.data.BodyRepository(context), done
                                 )
                             }.onFailure { CrashLog.note(context, "propozycje po treningu", it) }

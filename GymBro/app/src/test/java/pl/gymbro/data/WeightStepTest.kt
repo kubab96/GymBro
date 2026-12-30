@@ -1,94 +1,86 @@
 package pl.gymbro.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import pl.gymbro.gym.GearWeights
+import pl.gymbro.gym.MuscleMap
 
-/**
- * Krok ciężaru przy sprzęcie bez talerzy - [stepOrDefault] i [GearItem.of].
- *
- * Zgłoszone po treningu 02.11: prostowania na wyciągu górnym nie dało się
- * ustawić na 28,4 kg. Stos tamtej maszyny jest w funtach, czyli ma progi co
- * 5,67 kg, a aplikacja chodziła co 2,5 kg od zera - i każdy jej próg wypadał
- * obok. Nie był to problem symetrii talerzy: na wyciągu nie ma czego dokładać
- * z dwóch stron, więc ograniczenie nie miało żadnego uzasadnienia w sprzęcie.
- */
+/** Skok ciężaru: tabela na start i to, co dzieje się bez skoku - `docs/progresja.md`. */
 class WeightStepTest {
 
-    private fun item(stepKg: Double?) = PlanItem(
-        planId = 1,
-        exerciseId = 1,
-        position = 0,
-        targetKg = 28.4,
-        sets = 3,
-        repsFrom = 8,
-        repsTo = 12,
-        restSec = 120,
-        equipment = Equipment.CABLE,
-        gear = GearItem.of(Equipment.CABLE, stepKg)
+    private fun item(stepKg: Double?, equipment: Equipment = Equipment.CABLE, kg: Double = 28.4) = PlanItem(
+        planId = 1, exerciseId = 1, position = 0, targetKg = kg, sets = 3,
+        repsFrom = 8, repsTo = 12, restSec = 120, equipment = equipment, stepKg = stepKg
     )
 
-    @Test
-    fun `brak kroku schodzi na konwencje`() {
-        assertEquals(DEFAULT_STEP_KG, stepOrDefault(null), 0.0001)
-        assertEquals(DEFAULT_STEP_KG, item(null).gear.singleStep!!, 0.0001)
+    private fun start(nazwa: String): Double? {
+        val (_, sprzet, partia) = Seed.LIBRARY.single { it.first == nazwa }
+        return Seed.stepFor(nazwa, sprzet, partia)
     }
 
-    /**
-     * Zero i liczby ujemne traktujemy jak brak, a nie jak wartość.
-     *
-     * Krok zerowy zatrzymałby plus i minus w miejscu - przycisk, który nic
-     * nie robi, czyta się jak zacięcie aplikacji, a nie jak cudze ustawienie.
-     */
+    @Test
+    fun `skok na start zalezy od partii i sprzetu`() {
+        assertEquals(5.0, start("Przysiad ze sztangą"))
+        assertEquals(2.5, start("Wyciskanie sztangi leżąc"))
+        assertEquals(1.0, start("Unoszenie hantli bokiem"))
+        assertEquals(1.25, Seed.stepFor("Prostowanie na wyciągu", Equipment.CABLE, "triceps"))
+        assertEquals(4.0, Seed.stepFor("Swing", Equipment.KETTLEBELL, "nogi"))
+        assertEquals(5.0, start("Suwnica"))
+        // Jeden staw, mały ruch - sama partia „nogi" dałaby pięć.
+        assertEquals(2.5, start("Wyprosty nóg na maszynie"))
+        // Partia wpisana ręką też działa, z wielką literą i spacją.
+        assertEquals(1.0, Seed.stepFor("Moje", Equipment.DUMBBELL_PAIR, " Biceps "))
+        assertEquals(2.5, Seed.stepFor("Moje", Equipment.CABLE, "coś innego"))
+    }
+
+    @Test
+    fun `kazde cwiczenie z ciezarem ma skok`() {
+        Seed.LIBRARY.forEach { (nazwa, sprzet, partia) ->
+            val skok = Seed.stepFor(nazwa, sprzet, partia)
+            if (sprzet.hasOwnWeight) assertTrue("$nazwa: $skok", skok != null && skok in 1.0..5.0)
+            else assertNull(nazwa, skok)
+        }
+    }
+
+    /** Migracja wpisuje skoki samym SQL-em, więc literówka w nazwie partii przeszłaby po cichu. */
+    @Test
+    fun `instrukcje migracji obejmuja kazda partie i kazdy sprzet z ciezarem`() {
+        val sql = Seed.stepStatements()
+        Equipment.entries.filter { it.hasOwnWeight }.forEach { e ->
+            val dla = sql.filter { "'${e.name}'" in it }
+            MuscleMap.GROUPS.forEach { g -> assertTrue("$e $g", dla.any { "'$g'" in it }) }
+        }
+        assertTrue(sql.all { "weight_step IS NULL" in it })
+        listOf(Equipment.BODYWEIGHT, Equipment.BAND).forEach { e -> assertTrue(sql.none { "'${e.name}'" in it }) }
+    }
+
+    @Test
+    fun `bez skoku plus chodzi o konwencje, ale ciezar nie rosnie sam`() {
+        assertEquals(DEFAULT_STEP_KG, item(null).plusStep, 0.0)
+        assertEquals(KETTLEBELL_STEP_KG, item(null, Equipment.KETTLEBELL).plusStep, 0.0)
+        assertFalse(item(null).raisesWeight)
+        assertTrue(item(1.15).raisesWeight)
+        assertEquals(1.15, item(1.15).plusStep, 0.0)
+    }
+
+    /** Świeżo dodane ćwiczenie nie ma ciężaru - „bez skoku" ma znaczyć to samo od razu. */
+    @Test
+    fun `bez skoku ciezar nie rosnie takze wtedy, gdy nie jest wpisany`() {
+        Equipment.entries.filter { it.hasOwnWeight }.forEach { e ->
+            assertFalse("$e", item(null, e).copy(targetKg = 0.0).raisesWeight)
+            assertTrue("$e", item(2.5, e).copy(targetKg = 0.0).raisesWeight)
+        }
+        // Podciąganie bez pasa: nie ma czego podnosić, więc i czego blokować.
+        assertTrue(item(null, Equipment.BODYWEIGHT).copy(targetKg = 0.0).raisesWeight)
+        assertFalse(item(null, Equipment.BODYWEIGHT).copy(targetKg = 10.0).raisesWeight)
+    }
+
+    /** Krok zerowy zatrzymałby plus i minus - przycisk, który nic nie robi, czyta się jak zacięcie. */
     @Test
     fun `krok bez sensu nie unieruchamia przyciskow`() {
-        assertEquals(DEFAULT_STEP_KG, stepOrDefault(0.0), 0.0001)
-        assertEquals(DEFAULT_STEP_KG, stepOrDefault(-5.0), 0.0001)
-        assertEquals(DEFAULT_STEP_KG, item(0.0).gear.singleStep!!, 0.0001)
-    }
-
-    @Test
-    fun `wlasny krok wygrywa z konwencja`() {
-        assertEquals(5.67, item(5.67).gear.singleStep!!, 0.0001)
-    }
-
-    /**
-     * To jest ten trening: 28,4 kg i stos w funtach.
-     *
-     * Plus ma trafić w kolejny prawdziwy próg maszyny, a nie w okrągłą liczbę
-     * obok niego. Minus tak samo, a na najlżejszej płycie stoi.
-     */
-    @Test
-    fun `stos w funtach chodzi po swoich progach`() {
-        val gear = item(5.67).gear
-        val inv = Inventory(20.0, emptyList())
-        assertEquals(34.07, GearWeights.next(28.4, gear, inv, up = true), 0.0001)
-        assertEquals(22.73, GearWeights.next(28.4, gear, inv, up = false), 0.0001)
-        assertEquals(5.67, GearWeights.next(5.67, gear, inv, up = false), 0.0001)
-    }
-
-    /**
-     * Krok ma sens tylko tam, gdzie ciężaru nie składa się z talerzy.
-     *
-     * Przy sztandze progi wynikają z zawartości siłowni i liczy je
-     * [pl.gymbro.gym.PlateCalculator]; zapisana tu liczba byłaby drugim,
-     * cichym źródłem prawdy o tym samym.
-     */
-    @Test
-    fun `talerze rozstrzygaja same, bez kroku`() {
-        assertTrue(Equipment.BARBELL.isPlateLoaded)
-        assertTrue(Equipment.DUMBBELL_PAIR.isPlateLoaded)
-        assertTrue(!Equipment.CABLE.isPlateLoaded)
-        assertTrue(!Equipment.MACHINE.isPlateLoaded)
-    }
-
-    /** Krok należy do sprzętu, nie do ćwiczenia - nowe bierze go z pozycji swojego rodzaju. */
-    @Test
-    fun `nowe cwiczenie chodzi krokiem swojego sprzetu`() {
-        val e = Exercise(name = "Prostowanie", equipment = Equipment.CABLE, muscleGroup = "triceps")
-        assertEquals(DEFAULT_STEP_KG, e.gear.singleStep!!, 0.0001)
-        val k = Exercise(name = "Zamach", equipment = Equipment.KETTLEBELL, muscleGroup = "nogi")
-        assertEquals(GearItem.KETTLEBELL_STEP_KG, k.gear.singleStep!!, 0.0001)
+        assertEquals(DEFAULT_STEP_KG, stepOrDefault(0.0, Equipment.CABLE), 0.0)
+        assertEquals(DEFAULT_STEP_KG, stepOrDefault(-5.0, Equipment.CABLE), 0.0)
     }
 }

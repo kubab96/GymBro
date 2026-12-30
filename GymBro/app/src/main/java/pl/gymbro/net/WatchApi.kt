@@ -3,8 +3,6 @@ package pl.gymbro.net
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import pl.gymbro.data.DEFAULT_STEP_KG
-import pl.gymbro.data.GymRepository
 import pl.gymbro.data.roundKg
 import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.BodyRepository
@@ -14,7 +12,6 @@ import pl.gymbro.data.ProgramRepository
 import pl.gymbro.data.SessionRepository
 import pl.gymbro.data.SetEntry
 import pl.gymbro.gym.LiveSession
-import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.ProgressionReview
 import pl.gymbro.gym.StaleSession
 import pl.gymbro.gym.UnitOrder
@@ -22,10 +19,10 @@ import pl.gymbro.gym.UnitOrder
 /**
  * Odpowiedzi dla pilota na zegarku.
  *
- * Zegarek jest cienkim klientem i nic nie liczy. Nie zna talerzy, progresji ani
+ * Zegarek jest cienkim klientem i nic nie liczy. Nie zna planu, progresji ani
  * tego, które ćwiczenie jest następne - pyta o to telefon. Dzięki temu ciężar
  * proponowany na zegarku jest dokładnie ten sam, co na ekranie, bo liczy go ten
- * sam kod ([[LiveSession]] i [GearWeights]). Gdyby zegarek liczył sam,
+ * sam kod ([[LiveSession]]). Gdyby zegarek liczył sam,
  * rozjechałoby się to przy pierwszej zmianie w progresji.
  *
  * Każda odpowiedź po zmianie zawiera pełny stan, więc zegarek nigdy nie musi
@@ -37,7 +34,6 @@ class WatchApi(context: Context) {
     private val sessionRepo = SessionRepository(app)
     private val planRepo = PlanRepository(app)
     private val programRepo = ProgramRepository(app)
-    private val gymRepo = GymRepository(app)
     private val profileRepo = ProfileRepository(app)
     private val bodyRepo = BodyRepository(app)
 
@@ -372,7 +368,7 @@ class WatchApi(context: Context) {
                 // wracalo z awaria, zegarek ponawial je w kolko, a trening na
                 // telefonie trwal dalej, choc na nadgarstku byl juz zamkniety.
                 runCatching {
-                    ProgressionReview.saveFor(planRepo, sessionRepo, profileRepo, gymRepo, bodyRepo, s)
+                    ProgressionReview.saveFor(planRepo, sessionRepo, profileRepo, bodyRepo, s)
                 }.onFailure { pl.gymbro.CrashLog.note(app, "propozycje po treningu z zegarka", it) }
                 // Trening konczy sie wtedy, gdy nacisnales koniec na zegarku,
                 // a nie wtedy, gdy telefon o tym uslyszal - przy synchronizacji
@@ -425,11 +421,8 @@ class WatchApi(context: Context) {
             }
         }
 
-        // Ciężar z zegarka przykładamy do tego, co faktycznie da się złożyć
-        // z talerzy. Zegarek nie zna zawartości siłowni, więc wartość przychodzi
-        // stamtąd luźna i to telefon ma ostatnie słowo.
         val requested = body.optDouble("weight", st.nextWeight)
-        val weight = snap(exerciseId, requested, states)
+        val weight = setWeight(exerciseId, requested, states)
         val reps = body.optInt("reps", st.nextReps).coerceAtLeast(1)
 
         // Zapas moze przyjechac razem z seria: zegarek dokleja go do serii,
@@ -478,7 +471,7 @@ class WatchApi(context: Context) {
 
         val reps = body.optInt("reps", set.reps).coerceAtLeast(1)
         val requested = body.optDouble("weight", set.weightKg)
-        val weight = snap(st.item.exerciseId, requested, states)
+        val weight = setWeight(st.item.exerciseId, requested, states)
         // Zapas powtorzen przychodzi osobno, juz po zapisaniu serii - na
         // zegarku wybiera sie go w przerwie albo poprawia na ekranie serii.
         //
@@ -552,20 +545,26 @@ class WatchApi(context: Context) {
         return LocalServer.Response.ok(stan().toString())
     }
 
-    private fun snap(
+    /**
+     * Ciężar serii: dokładnie ten, który przysłał zegarek.
+     *
+     * Dociąganie do talerzy zmieniało po cichu to, co naprawdę leżało na
+     * sztandze. Zero tylko przy ćwiczeniu bez zadanego ciężaru.
+     */
+    private fun setWeight(
         exerciseId: Long,
         requested: Double,
         states: List<LiveSession.ExerciseState>
     ): Double {
         val st = states.firstOrNull { it.item.exerciseId == exerciseId } ?: return requested
         if (!st.item.hasTargetWeight) return 0.0
-        return GearWeights.nearest(requested, st.item.gear, gymRepo.inventory())
+        return round(requested.coerceAtLeast(0.0))
     }
 
     // ---- Odczyt -----------------------------------------------------------
 
     private fun states(session: pl.gymbro.data.Session): List<LiveSession.ExerciseState>? {
-        val list = LiveSession.load(planRepo, sessionRepo, session, gymRepo.inventory())
+        val list = LiveSession.load(planRepo, sessionRepo, session)
         return list.ifEmpty { null }
     }
 
@@ -574,18 +573,16 @@ class WatchApi(context: Context) {
      *
      * Wspolne dla trwajacego treningu i dla podgladu jednostki jeszcze
      * nierozpoczetej. Zegarek musi miec to wszystko u siebie, zeby dalo
-     * sie zaczac trening bez telefonu - lacznie z drabinka ciezarow,
-     * ktorej sam nie policzy, bo nie zna zawartosci silowni.
+     * sie zaczac trening bez telefonu - lacznie ze skokiem ciezaru.
      */
     private fun exercisesJson(
         states: List<LiveSession.ExerciseState>,
         lite: Boolean = false
     ): JSONArray {
-        val inventory = gymRepo.inventory()
         val exercises = JSONArray()
         states.forEach { st ->
             if (lite) {
-                // Bez drabinki i reszty rzeczy stalych w trakcie treningu -
+                // Bez skoku i reszty rzeczy stalych w trakcie treningu -
                 // zegarek dokleja je sobie z poprzedniej odpowiedzi.
                 exercises.put(
                     JSONObject()
@@ -602,17 +599,6 @@ class WatchApi(context: Context) {
                 )
                 return@forEach
             }
-            // Krok ciężaru wyliczony tutaj, bo tylko telefon zna gryf i talerze.
-            // Zegarek dodaje go sobie lokalnie, zamiast pytać przy każdym
-            // naciśnięciu plusa - tamta droga przez Bluetooth była widocznie
-            // wolna. Przy zapisie i tak przycinamy do wartości osiągalnej,
-            // więc drobne rozjechanie się po kilku krokach nic nie psuje.
-            val up = GearWeights.next(st.nextWeight, st.item.gear, inventory, up = true)
-            val step = (up - st.nextWeight).takeIf { st.item.hasTargetWeight && it > 0.0 } ?: DEFAULT_STEP_KG
-            val ladder = if (st.item.hasTargetWeight) {
-                GearWeights.window(st.nextWeight, st.item.gear, inventory, LADDER_SPAN)
-            } else GearWeights.Window(emptyList(), atMin = true, atMax = true)
-
             exercises.put(
                 JSONObject()
                     .put("id", st.item.exerciseId)
@@ -626,11 +612,14 @@ class WatchApi(context: Context) {
                     // i to drugie znika z glowy miedzy seriami.
                     .put("repsFrom", st.item.repsFrom)
                     .put("repsTo", st.item.repsTo)
-                    .put("step", round(step))
-                    .put("ladder", JSONArray(ladder.values.map { round(it) }))
+                    // Skok z planu; zegarek sam dodaje go plusem, bez pytania
+                    // przez Bluetooth przy każdym naciśnięciu. Drabinka pusta
+                    // zostaje w odpowiedzi dla paczek, które jej oczekują.
+                    .put("step", round(st.item.plusStep))
+                    .put("ladder", JSONArray())
                     .put("entries", entries(st))
-                    .put("atMin", ladder.atMin)
-                    .put("atMax", ladder.atMax)
+                    .put("atMin", false)
+                    .put("atMax", false)
                     .put("restSec", st.item.restSec)
                     .put("hasWeight", st.item.hasTargetWeight)
                     .put("unit", st.item.equipment.weightUnitLabel)
@@ -800,13 +789,12 @@ class WatchApi(context: Context) {
         val next = order?.next?.plan?.id
         val array = JSONArray()
         val teraz = System.currentTimeMillis()
-        val inventory = gymRepo.inventory()
         plans.forEach {
             // Podglad jednostki tak, jakby trening wlasnie sie zaczal: zero
-            // zrobionych serii, ciezary i drabinki jak na starcie. Zegarek
+            // zrobionych serii, ciezary i skoki jak na starcie. Zegarek
             // trzyma to u siebie i dzieki temu zaczyna trening bez telefonu.
             val podglad = pl.gymbro.data.Session(id = 0, planId = it.id, startedAt = teraz)
-            val states = LiveSession.load(planRepo, sessionRepo, podglad, inventory)
+            val states = LiveSession.load(planRepo, sessionRepo, podglad)
             array.put(
                 JSONObject()
                     .put("id", it.id)
@@ -922,8 +910,5 @@ class WatchApi(context: Context) {
 
         /** Dopasowanie wzoru do treningu silowego - patrz [burn]. */
         const val STRENGTH_FACTOR = 0.77
-
-        /** Ile progów w każdą stronę mieści się w drabince ciężarów. */
-        const val LADDER_SPAN = 20
     }
 }

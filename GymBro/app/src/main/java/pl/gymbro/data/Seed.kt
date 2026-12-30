@@ -2,6 +2,7 @@ package pl.gymbro.data
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import pl.gymbro.gym.MuscleMap
 
 /**
  * Dane startowe.
@@ -15,12 +16,12 @@ import android.database.sqlite.SQLiteDatabase
  * dopóki ktoś sam któregoś nie doda - wtedy są już jego planem.
  *
  * Wiersz `gym_profile` istnieje, bo tabela z założenia ma dokładnie jeden wiersz
- * (wymusza to CHECK na kluczu), a zapis masy gryfu robi UPDATE - bez istniejącego
- * wiersza nie miałby czego zaktualizować.
+ * (wymusza to CHECK na kluczu). Nikt go już nie czyta, ale świeża baza ma wyglądać
+ * tak samo jak ta z telefonu po migracjach.
  */
 object Seed {
 
-    /** Neutralna wartość startowa, nie sugestia. Zmienia się w edytorze sprzętu. */
+    /** Zostaje tylko dlatego, że kolumna nie przyjmuje pustej wartości. */
     private const val DEFAULT_BAR_KG = 20.0
 
     fun populate(db: SQLiteDatabase) {
@@ -29,8 +30,7 @@ object Seed {
             put("bar_kg", DEFAULT_BAR_KG)
         })
         seedExerciseLibrary(db)
-        kettlebellSteps(db)
-        GearCatalog.populate(db)
+        stepStatements().forEach { db.execSQL(it) }
     }
 
     /**
@@ -69,254 +69,106 @@ object Seed {
     // każdego ćwiczenia z kilkuset jednostek przy każdej wpisanej literze.
     private val BY_NAME by lazy { LIBRARY.associateBy { it.first } }
 
-    // ---- Wymagania ćwiczeń ---------------------------------------------------
+    // ---- Skoki na start -------------------------------------------------------
 
     /**
-     * Czego poza rodzajem sprzętu wymaga ćwiczenie z biblioteki.
+     * Ćwiczenia, przy których partia i sprzęt nie wystarczają.
      *
-     * Lista grup: każda musi być spełniona, a grupę spełnia dowolna pozycja
-     * z niej. Wyciskanie leżąc to „ławka (płaska albo regulowana)" i
-     * „stojaki" - dwie grupy. Ćwiczenie bez wpisu wymaga tylko swojego
-     * rodzaju sprzętu.
-     *
-     * Po nazwie, w kodzie, jak cała biblioteka - zmiana tu nie wymaga
-     * migracji. Ćwiczenie przemianowane przez użytkownika traci wpis i wraca
-     * do samego rodzaju sprzętu, co jest bezpieczną stroną: lepiej pokazać
-     * o jedno za dużo, niż schować ćwiczenie, które ktoś sam poprawił.
+     * Partia nie odróżnia dużego ruchu od małego: prostowanie nóg pracuje
+     * jednym stawem i nie udźwignie skoku suwnicy, a wyciskanie hantli nad
+     * głowę to nie to samo co unoszenie bokiem.
      */
-    fun needsOf(name: String): List<Set<Gear>> = NEEDS[name].orEmpty()
-
-    /** Czy posiadany sprzęt spełnia wymagania ćwiczenia. */
-    fun needsMet(name: String, owned: Set<Gear>): Boolean =
-        needsOf(name).all { group -> group.any { it in owned } }
-
-    /** Grupy wymagań, których posiadany sprzęt nie spełnia. */
-    fun missingNeeds(name: String, owned: Set<Gear>): List<Set<Gear>> =
-        needsOf(name).filter { group -> group.none { it in owned } }
-
-    // Grupy powtarzające się w wielu ćwiczeniach.
-    private val FLAT = setOf(Gear.BENCH, Gear.ADJ_BENCH)
-    private val INCLINE = setOf(Gear.ADJ_BENCH)
-    private val STEP = setOf(Gear.BOX, Gear.BENCH, Gear.ADJ_BENCH)
-    private val RACK = setOf(Gear.RACK)
-    private val PULL = setOf(Gear.PULL_UP_BAR, Gear.POWER_TOWER)
-    private val DIP = setOf(Gear.DIP_BARS, Gear.POWER_TOWER)
-    private val RINGS = setOf(Gear.SUSPENSION)
-    private val LOW_BAR = setOf(Gear.RACK, Gear.SMITH, Gear.SUSPENSION)
-    private val LOAD = setOf(Gear.DIP_BELT, Gear.WEIGHTED_VEST)
-    private val ANY_CABLE = setOf(Gear.CABLE, Gear.CABLE_CROSSOVER, Gear.MULTI_GYM)
-    private val PULLDOWN = setOf(Gear.LAT_PULLDOWN) + ANY_CABLE
-    private val ROW = setOf(Gear.CABLE_ROW) + ANY_CABLE
-
-    internal val NEEDS: Map<String, List<Set<Gear>>> by lazy {
-        mapOf(
-            // ---- sztanga: stojaki i ławki ----
-            "Przysiad ze sztangą" to listOf(RACK),
-            "Przysiad przedni" to listOf(RACK),
-            "Przysiad ze sztangą z pauzą" to listOf(RACK),
-            "Przysiad do skrzyni ze sztangą" to listOf(RACK, STEP),
-            "Wykroki ze sztangą" to listOf(RACK),
-            "Skłony good morning" to listOf(RACK),
-            "Wspięcia na palce stojąc ze sztangą" to listOf(RACK),
-            "OHP" to listOf(RACK),
-            "Wyciskanie z podrzutem" to listOf(RACK),
-            "Wyciskanie sztangi siedząc" to listOf(RACK, INCLINE),
-            "Wyciskanie sztangi leżąc" to listOf(FLAT, RACK),
-            "Wyciskanie sztangi z pauzą" to listOf(FLAT, RACK),
-            "Wyciskanie wąsko" to listOf(FLAT, RACK),
-            "Wyciskanie sztangi skos" to listOf(INCLINE, RACK),
-            "Wyciskanie sztangi skos w dół" to listOf(INCLINE, RACK),
-            "Francuskie sztangą" to listOf(FLAT),
-            "Francuskie sztangą łamaną leżąc" to listOf(FLAT),
-            "Hip thrust" to listOf(FLAT),
-            "Martwy ciąg z trap bar" to listOf(setOf(Gear.TRAP_BAR)),
-            "Wiosłowanie T-sztangą" to listOf(setOf(Gear.LANDMINE)),
-            "Wyciskanie landmine" to listOf(setOf(Gear.LANDMINE)),
-            "Wiosłowanie landmine" to listOf(setOf(Gear.LANDMINE)),
-            "Przysiad landmine" to listOf(setOf(Gear.LANDMINE)),
-
-            // ---- hantle: ławki ----
-            "Wyciskanie hantli leżąc" to listOf(FLAT),
-            "Wyciskanie hantli neutralnym chwytem" to listOf(FLAT),
-            "Wyciskanie hantli wąsko" to listOf(FLAT),
-            "Rozpiętki na ławce" to listOf(FLAT),
-            "Przenoszenie hantla za głowę" to listOf(FLAT),
-            "Francuskie hantlami leżąc" to listOf(FLAT),
-            "Wyciskanie hantli skos" to listOf(INCLINE),
-            "Wyciskanie hantli skos w dół" to listOf(INCLINE),
-            "Rozpiętki na ławce skośnej" to listOf(INCLINE),
-            "Wiosłowanie hantlami na ławce skośnej" to listOf(INCLINE),
-            "Uginanie hantli na ławce skośnej" to listOf(INCLINE),
-            "Uginanie hantli przodem na ławce skośnej" to listOf(INCLINE),
-            "Wyciskanie hantli siedząc" to listOf(FLAT),
-            "Wejścia na skrzynię z hantlami" to listOf(STEP),
-            "Uginanie hantla na modlitewniku" to listOf(setOf(Gear.PREACHER)),
-
-            // ---- maszyny ----
-            "Suwnica" to listOf(setOf(Gear.LEG_PRESS)),
-            "Suwnica jednonóż" to listOf(setOf(Gear.LEG_PRESS)),
-            "Wspięcia na palce na suwnicy" to listOf(setOf(Gear.LEG_PRESS)),
-            "Hack przysiad" to listOf(setOf(Gear.HACK_SQUAT)),
-            "Przysiad wahadłowy" to listOf(setOf(Gear.HACK_SQUAT)),
-            "Przysiad z pasem na maszynie" to listOf(setOf(Gear.OTHER_MACHINE)),
-            "Przysiad na maszynie Smitha" to listOf(setOf(Gear.SMITH)),
-            "Wspięcia na palce na maszynie Smitha" to listOf(setOf(Gear.SMITH)),
-            "Hip thrust na maszynie Smitha" to listOf(setOf(Gear.SMITH), FLAT),
-            "Wyciskanie na maszynie Smitha" to listOf(setOf(Gear.SMITH), FLAT),
-            "Wyciskanie skos na maszynie Smitha" to listOf(setOf(Gear.SMITH), INCLINE),
-            "Wyprosty nóg na maszynie" to listOf(setOf(Gear.LEG_EXTENSION, Gear.MULTI_GYM)),
-            "Uginanie nóg na maszynie" to listOf(setOf(Gear.LEG_CURL, Gear.MULTI_GYM)),
-            "Uginanie nóg siedząc na maszynie" to listOf(setOf(Gear.LEG_CURL)),
-            "Przywodzenie nóg na maszynie" to listOf(setOf(Gear.ABDUCTOR)),
-            "Odwodzenie nóg na maszynie" to listOf(setOf(Gear.ABDUCTOR)),
-            "Hip thrust na maszynie" to listOf(setOf(Gear.OTHER_MACHINE)),
-            "Wspięcia na palce" to listOf(setOf(Gear.CALF_MACHINE, Gear.SMITH, Gear.LEG_PRESS)),
-            "Wspięcia na palce siedząc" to listOf(setOf(Gear.CALF_MACHINE)),
-            "Wyciskanie na maszynie" to listOf(setOf(Gear.CHEST_PRESS, Gear.MULTI_GYM)),
-            "Wyciskanie na maszynie skos" to listOf(setOf(Gear.CHEST_PRESS)),
-            "Butterfly" to listOf(setOf(Gear.PEC_DECK, Gear.MULTI_GYM)),
-            "Odwrotne rozpiętki na maszynie" to listOf(setOf(Gear.PEC_DECK)),
-            "Wyciskanie nad głowę na maszynie" to listOf(setOf(Gear.SHOULDER_MACHINE)),
-            "Unoszenie bokiem na maszynie" to listOf(setOf(Gear.OTHER_MACHINE, Gear.SHOULDER_MACHINE)),
-            "Wiosłowanie na maszynie" to listOf(setOf(Gear.ROW_MACHINE, Gear.MULTI_GYM)),
-            "Wiosłowanie na maszynie T-bar" to listOf(setOf(Gear.ROW_MACHINE)),
-            "Ściąganie na maszynie" to listOf(setOf(Gear.PULLDOWN_MACHINE)),
-            "Podciąganie z asystą na maszynie" to listOf(setOf(Gear.ASSISTED)),
-            "Dipy z asystą na maszynie" to listOf(setOf(Gear.ASSISTED)),
-            "Uginanie na modlitewniku" to listOf(setOf(Gear.BICEPS_MACHINE, Gear.PREACHER)),
-            "Prostowanie na maszynie" to listOf(setOf(Gear.TRICEPS_MACHINE)),
-            "Dipy na maszynie" to listOf(setOf(Gear.TRICEPS_MACHINE, Gear.ASSISTED)),
-            "Spięcia brzucha na maszynie" to listOf(setOf(Gear.AB_MACHINE)),
-            "Wyprost bioder na ławce rzymskiej" to listOf(setOf(Gear.ROMAN_CHAIR)),
-            "Wyprosty tułowia na ławce rzymskiej" to listOf(setOf(Gear.ROMAN_CHAIR)),
-
-            // ---- wyciągi ----
-            // Regulowany i brama zastąpią każdy, odwrotnie już nie: przy
-            // wyciągu do wiosłowania nie ma gdzie zrobić ściągania.
-            "Ściąganie drążka wyciągu górnego" to listOf(PULLDOWN),
-            "Ściąganie drążka wąskim chwytem" to listOf(PULLDOWN),
-            "Ściąganie drążka podchwytem" to listOf(PULLDOWN),
-            "Ściąganie drążka jednorącz" to listOf(PULLDOWN),
-            "Wiosłowanie na wyciągu siedząc" to listOf(ROW),
-            "Wiosłowanie na wyciągu szerokim chwytem" to listOf(ROW),
-            "Rozpiętki na bramie" to listOf(ANY_CABLE),
-            "Rozpiętki na bramie z dołu" to listOf(ANY_CABLE),
-            "Rozpiętki na bramie z góry" to listOf(ANY_CABLE),
-            "Odwrotne rozpiętki na bramie" to listOf(ANY_CABLE),
-            "Uginanie na bramie" to listOf(ANY_CABLE),
-
-            // ---- drążek, poręcze, kółka ----
-            "Podciąganie na drążku" to listOf(PULL),
-            "Podciąganie podchwytem" to listOf(PULL),
-            "Podciąganie podchwytem wąskim" to listOf(PULL),
-            "Podciąganie neutralnym chwytem" to listOf(PULL),
-            "Podciąganie szerokim chwytem" to listOf(PULL),
-            "Podciąganie negatywne" to listOf(PULL),
-            "Podciąganie łucznicze" to listOf(PULL),
-            "Podciąganie z obciążeniem" to listOf(PULL, LOAD),
-            "Podciąganie z gumą asekuracyjną" to listOf(PULL, setOf(Gear.BANDS)),
-            "Ściąganie łopatek w zwisie" to listOf(PULL),
-            "Wyjście siłowe na drążku" to listOf(PULL),
-            "Zwis na drążku" to listOf(PULL),
-            "Unoszenie nóg w zwisie" to listOf(PULL),
-            "Unoszenie kolan w zwisie" to listOf(PULL),
-            "Unoszenie nóg do drążka" to listOf(PULL),
-            "Wycieraczki w zwisie" to listOf(PULL),
-            "Wiosłowanie w pozycji front lever" to listOf(PULL + RINGS),
-            "Dipy na poręczach" to listOf(DIP),
-            "Dipy z obciążeniem" to listOf(DIP, LOAD),
-            "Unoszenie nóg w podporze na poręczach" to listOf(DIP),
-            "Podciąganie australijskie" to listOf(LOW_BAR),
-            "Prostowanie ramion na niskim drążku" to listOf(LOW_BAR),
-            "Pompki na pierścieniach" to listOf(RINGS),
-            "Dipy na pierścieniach" to listOf(RINGS),
-            "Rozpiętki na pierścieniach" to listOf(RINGS),
-            "Wiosłowanie na pierścieniach" to listOf(RINGS),
-            "Uginanie ramion na pierścieniach" to listOf(RINGS),
-            "Wyjście siłowe na pierścieniach" to listOf(RINGS),
-            "Pompki na paralletkach" to listOf(setOf(Gear.PARALLETTES)),
-            "Rollout kółkiem" to listOf(setOf(Gear.AB_WHEEL)),
-            "Skoki na skrzynię" to listOf(setOf(Gear.BOX)),
-            "Przysiad jednonóż do skrzyni" to listOf(STEP),
-
-            // ---- gumy i reszta ----
-            "Mostek biodrowy z minibandem" to listOf(setOf(Gear.MINI_BANDS)),
-            "Odwodzenie nóg z minibandem" to listOf(setOf(Gear.MINI_BANDS)),
-            "Spacer boczny z minibandem" to listOf(setOf(Gear.MINI_BANDS)),
-            "Pompki z kamizelką" to listOf(setOf(Gear.WEIGHTED_VEST)),
-            "Rzuty piłką lekarską o ścianę" to listOf(setOf(Gear.MEDICINE_BALL)),
-            "Rzuty piłką o podłogę" to listOf(setOf(Gear.SLAM_BALL, Gear.MEDICINE_BALL)),
-            "Pchanie sanek" to listOf(setOf(Gear.SLED))
-        )
-    }
-
-    // ---- Na czym robi się ćwiczenie ------------------------------------------
+    private val STEP_BY_NAME: Map<String, Double> = mapOf(
+        "Wyprosty nóg na maszynie" to 2.5,
+        "Uginanie nóg na maszynie" to 2.5,
+        "Uginanie nóg siedząc na maszynie" to 2.5,
+        "Przywodzenie nóg na maszynie" to 2.5,
+        "Odwodzenie nóg na maszynie" to 2.5,
+        "Wyprost bioder na ławce rzymskiej" to 2.5,
+        "Martwy ciąg z podwyższenia" to 5.0,
+        "Rozpiętki na ławce" to 1.0,
+        "Rozpiętki na ławce skośnej" to 1.0,
+        "Wyciskanie hantli nad głowę" to 2.5,
+        "Wyciskanie Arnolda" to 2.5,
+        "Wyciskanie hantli siedząc" to 2.5,
+        "Wyciskanie hantla jednorącz stojąc" to 2.5,
+        "Wyciskanie hantli wąsko" to 2.5,
+        "Wyciskanie na wyciągu stojąc" to 2.5
+    )
 
     /**
-     * Pozycja z bazy sprzętu dla ćwiczenia - z niej liczy się jego ciężar.
+     * Skok ciężaru na start: podpowiedź przy dodawaniu ćwiczenia, do zmiany.
      *
-     * Osobno od [NEEDS]: tam jest „co wystarczy, żeby dało się zrobić", razem
-     * z zamiennikami, tutaj jedna rzecz, na której się to zwykle robi. Lista
-     * zna tylko odstępstwa; reszta idzie na główną pozycję swojego rodzaju,
-     * a na maszynie - na „inną maszynę".
+     * Mała partia rośnie wolniej od dużej, a drążek i maszyna znoszą więcej niż
+     * hantel - stąd tabela zamiast jednego 2,5 kg na wszystko. To konwencja,
+     * nie wynik badań; liczby i powody są w `docs/progresja.md`.
+     *
+     * null przy masie ciała i gumach: nie mają własnego ciężaru.
      */
-    fun gearOf(name: String, equipment: Equipment): Gear =
-        GEAR_OF[name]?.takeIf { it.equipment == equipment } ?: Gear.mainOf(equipment)
-
-    internal val GEAR_OF: Map<String, Gear> by lazy {
-        fun na(g: Gear, vararg names: String) = names.map { it to g }
-        listOf(
-            na(Gear.EZ_BAR, "Uginanie sztangi łamanej", "Francuskie sztangą łamaną leżąc"),
-            na(Gear.TRAP_BAR, "Martwy ciąg z trap bar"),
-
-            na(Gear.LAT_PULLDOWN, "Ściąganie drążka wyciągu górnego", "Ściąganie drążka wąskim chwytem",
-                "Ściąganie drążka podchwytem", "Ściąganie drążka jednorącz"),
-            na(Gear.CABLE_ROW, "Wiosłowanie na wyciągu siedząc", "Wiosłowanie na wyciągu szerokim chwytem"),
-            na(Gear.CABLE_CROSSOVER, "Rozpiętki na bramie", "Rozpiętki na bramie z dołu",
-                "Rozpiętki na bramie z góry", "Odwrotne rozpiętki na bramie", "Uginanie na bramie"),
-
-            na(Gear.LEG_PRESS, "Suwnica", "Suwnica jednonóż", "Wspięcia na palce na suwnicy"),
-            na(Gear.HACK_SQUAT, "Hack przysiad", "Przysiad wahadłowy"),
-            na(Gear.LEG_EXTENSION, "Wyprosty nóg na maszynie"),
-            na(Gear.LEG_CURL, "Uginanie nóg na maszynie", "Uginanie nóg siedząc na maszynie"),
-            na(Gear.ABDUCTOR, "Przywodzenie nóg na maszynie", "Odwodzenie nóg na maszynie"),
-            na(Gear.CALF_MACHINE, "Wspięcia na palce", "Wspięcia na palce siedząc"),
-            na(Gear.CHEST_PRESS, "Wyciskanie na maszynie", "Wyciskanie na maszynie skos"),
-            na(Gear.PEC_DECK, "Butterfly", "Odwrotne rozpiętki na maszynie"),
-            na(Gear.SHOULDER_MACHINE, "Wyciskanie nad głowę na maszynie"),
-            na(Gear.ROW_MACHINE, "Wiosłowanie na maszynie", "Wiosłowanie na maszynie T-bar"),
-            na(Gear.PULLDOWN_MACHINE, "Ściąganie na maszynie"),
-            na(Gear.ASSISTED, "Podciąganie z asystą na maszynie", "Dipy z asystą na maszynie"),
-            na(Gear.BICEPS_MACHINE, "Uginanie na modlitewniku"),
-            na(Gear.TRICEPS_MACHINE, "Prostowanie na maszynie", "Dipy na maszynie"),
-            na(Gear.AB_MACHINE, "Spięcia brzucha na maszynie"),
-            na(Gear.SMITH, "Przysiad na maszynie Smitha", "Wyciskanie na maszynie Smitha",
-                "Wyciskanie skos na maszynie Smitha", "Hip thrust na maszynie Smitha",
-                "Wspięcia na palce na maszynie Smitha"),
-            na(Gear.OTHER_MACHINE, "Hip thrust na maszynie", "Przysiad z pasem na maszynie",
-                "Unoszenie bokiem na maszynie"),
-            na(Gear.ROMAN_CHAIR, "Wyprost bioder na ławce rzymskiej", "Wyprosty tułowia na ławce rzymskiej"),
-
-            na(Gear.MINI_BANDS, "Mostek biodrowy z minibandem", "Odwodzenie nóg z minibandem",
-                "Spacer boczny z minibandem")
-        ).flatten().toMap()
+    fun stepFor(name: String, equipment: Equipment, muscle: String): Double? {
+        if (!equipment.hasOwnWeight) return null
+        if (equipment == Equipment.KETTLEBELL) return KETTLEBELL_STEP_KG
+        // Wyjątek jest pisany pod sprzęt z biblioteki. Ćwiczenie o tej samej
+        // nazwie przestawione na inny liczy się już z tabeli.
+        STEP_BY_NAME[name]?.takeIf { BY_NAME[name]?.second == equipment }?.let { return it }
+        val partia = muscle.trim().lowercase()
+        val duze = partia in setOf("nogi", "pośladki", "łydki")
+        val ramiona = partia == "biceps" || partia == "triceps"
+        return when (equipment) {
+            Equipment.BARBELL -> when {
+                duze -> 5.0
+                partia == "przedramiona" -> 1.0
+                else -> 2.5
+            }
+            Equipment.DUMBBELL_PAIR, Equipment.DUMBBELL_SINGLE ->
+                if (ramiona || partia in setOf("barki", "brzuch", "przedramiona")) 1.0 else 2.5
+            Equipment.CABLE ->
+                if (ramiona || partia in setOf("klatka", "barki", "przedramiona")) 1.25 else 2.5
+            else -> if (duze) 5.0 else 2.5
+        }
     }
 
     /**
-     * Krok 4 kg dla kettlebelli z biblioteki, tam gdzie nikt nie ustawił
-     * własnego.
+     * Wpisanie skoków na start ćwiczeniom, które ich nie mają - także własnym.
      *
-     * Kettlebelle rosną co 4 kg (8, 12, 16, 20, 24), a domyślny krok 2,5 kg
-     * trafiałby plusem w ciężary, których nie ma na żadnej siłowni. Osobnym
-     * UPDATE, nie w [seedExerciseLibrary]: ta woła się też z najstarszej
-     * migracji, sprzed kolumny `weight_step`.
+     * Samym SQL-em, żeby próba na kopii z telefonu szła tymi samymi
+     * instrukcjami co telefon. Skok wpisany wcześniej zostaje. Osobno od
+     * [seedExerciseLibrary], bo ta woła się też z najstarszej migracji, sprzed
+     * kolumny `weight_step`.
      */
-    fun kettlebellSteps(db: SQLiteDatabase) {
-        db.execSQL(
-            "UPDATE exercise SET weight_step = 4 " +
-                "WHERE equipment = 'KETTLEBELL' AND weight_step IS NULL AND is_custom = 0"
-        )
+    internal fun stepStatements(): List<String> {
+        fun q(s: String) = "'" + s.replace("'", "''") + "'"
+        val poNazwie = STEP_BY_NAME.map { (name, step) ->
+            "UPDATE exercise SET weight_step = $step WHERE weight_step IS NULL " +
+                "AND name = ${q(name)} AND equipment = ${q(BY_NAME.getValue(name).second.name)}"
+        }
+        val zTabeli = Equipment.entries.filter { it.hasOwnWeight }.flatMap { e ->
+            MuscleMap.GROUPS.groupBy { stepFor("", e, it) }.map { (step, groups) ->
+                "UPDATE exercise SET weight_step = $step WHERE weight_step IS NULL AND equipment = ${q(e.name)} " +
+                    "AND lower(trim(muscle_group)) IN (${groups.joinToString(", ") { q(it) }})"
+            } + ("UPDATE exercise SET weight_step = ${stepFor("", e, "")} " +
+                "WHERE weight_step IS NULL AND equipment = ${q(e.name)}")
+        }
+        return poNazwie + zTabeli
     }
+
+    /**
+     * Przepisanie skoków do pozycji planów, które powstały przed tą kolumną.
+     *
+     * Ciężary w planach (40 → 42,3, 80 → 82,3, 35 → 36,15) pokazują, czym
+     * faktycznie rosną: talerzykiem 1,15 na stronę, a na wyciągu jednym.
+     * Skok z tabeli przestawiłby je na liczby, których nie da się złożyć, więc
+     * pozycje z ustawionym ciężarem dostają swój.
+     */
+    internal fun planStepStatements(): List<String> = listOf(
+        "UPDATE plan_item SET step_kg = (SELECT e.weight_step FROM exercise e WHERE e.id = plan_item.exercise_id)",
+        "UPDATE plan_item SET step_kg = 2.3 WHERE target_kg > 0 AND step_kg IN (2.5, 5) AND exercise_id IN " +
+            "(SELECT id FROM exercise WHERE equipment IN ('BARBELL', 'DUMBBELL_PAIR', 'DUMBBELL_SINGLE'))",
+        "UPDATE plan_item SET step_kg = 1.15 WHERE target_kg > 0 AND step_kg = 1.25 AND exercise_id IN " +
+            "(SELECT id FROM exercise WHERE equipment = 'CABLE')",
+        // Pas z ciężarem przy podciąganiu: ćwiczenie skoku nie ma, ale ciężar już tak.
+        "UPDATE plan_item SET step_kg = $DEFAULT_STEP_KG WHERE target_kg > 0 AND step_kg IS NULL"
+    )
 
     // Leniwie, bo sięga do V26 zadeklarowanego niżej - pola obiektu inicjalizują
     // się po kolei i zwykłe przypisanie widziałoby tam jeszcze null.

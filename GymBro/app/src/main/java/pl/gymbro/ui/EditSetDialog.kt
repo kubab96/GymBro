@@ -23,11 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import pl.gymbro.data.GearItem
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.SetEntry
-import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.Loading
+import pl.gymbro.gym.StepLadder
 
 /**
  * Poprawianie zapisanej serii - arkusz od dołu.
@@ -38,7 +36,7 @@ import pl.gymbro.gym.Loading
  * ale jako osobny przycisk, a nie skutek dotknięcia kafelka.
  *
  * Arkusz jest jeden dla trwającego treningu i dla historii. Dlatego bierze
- * nazwę i sprzęt wprost, a nie pozycję planu: trening sprzed miesiąca
+ * nazwę i skok wprost, a nie pozycję planu: trening sprzed miesiąca
  * mógł iść według planu, którego już nie ma, a serię dalej trzeba umieć
  * poprawić.
  *
@@ -50,10 +48,9 @@ import pl.gymbro.gym.Loading
 internal fun EditSetDialog(
     entry: SetEntry,
     exerciseName: String,
-    gear: GearItem,
+    step: Double,
     unit: String,
     showWeight: Boolean,
-    inventory: Inventory,
     onDismiss: () -> Unit,
     onSave: (Double, Int, Int?) -> Unit,
     onDelete: () -> Unit
@@ -70,7 +67,6 @@ internal fun EditSetDialog(
             initial = weight,
             kind = NumberKind.WEIGHT,
             unit = unit,
-            values = GearWeights.all(gear, inventory),
             onDismiss = { typing = null },
             onPick = { weight = it; typing = null }
         )
@@ -115,8 +111,8 @@ internal fun EditSetDialog(
                 BigStepper(
                     caption = "CIĘŻAR · ${unit.uppercase()}",
                     value = Loading.fmt(weight),
-                    onMinus = { weight = GearWeights.next(weight, gear, inventory, up = false) },
-                    onPlus = { weight = GearWeights.next(weight, gear, inventory, up = true) },
+                    onMinus = { weight = StepLadder.next(weight, step, up = false) },
+                    onPlus = { weight = StepLadder.next(weight, step, up = true) },
                     onValueClick = { typing = "w" }
                 )
                 Spacer(Modifier.height(10.dp))

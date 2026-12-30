@@ -74,13 +74,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.Session
 import pl.gymbro.data.SetEntry
 import pl.gymbro.gym.LiveSession
-import pl.gymbro.gym.GearWeights
 import pl.gymbro.gym.Loading
+import pl.gymbro.gym.StepLadder
 import pl.gymbro.gym.ProgressionEngine
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -102,7 +101,6 @@ internal fun ColumnScope.ActiveSession(
     session: Session,
     states: List<ExerciseState>,
     activeIndex: Int,
-    inventory: Inventory,
     onSelect: (Int) -> Unit,
     onSaveSet: (ExerciseState, Double, Int, Int?) -> Unit,
     onDeleteSet: (Long) -> Unit,
@@ -224,7 +222,6 @@ internal fun ColumnScope.ActiveSession(
             states = states,
             elapsedMin = elapsedMin,
             allComplete = allComplete,
-            inventory = inventory,
             onAddSet = { st, w, r -> guarded { onSaveSet(st, w, r, null) } },
             onDeleteSet = onDeleteSet,
             onUpdateSet = onUpdateSet,
@@ -365,7 +362,6 @@ internal fun ColumnScope.ActiveSession(
                 ExercisePage(
                     state = states[page],
                     position = "ĆWICZENIE ${page + 1} Z ${states.size}",
-                    inventory = inventory,
                     // Czas serii tylko na bieżącym ćwiczeniu i tylko poza przerwą -
                     // w przerwie liczy panel na dole. Na skończonym ćwiczeniu
                     // dopiero po "Zrób dodatkową serię".
@@ -439,7 +435,6 @@ internal fun ColumnScope.ActiveSession(
                 totalSec = restTotalSec,
                 frozenAt = session.pausedAt,
                 next = restState,
-                inventory = inventory,
                 rirSet = rirSet,
                 onRir = { set, v ->
                     onUpdateSet(set.id, set.weightKg, set.reps, v)
@@ -592,7 +587,6 @@ private fun ExercisePage(
     state: ExerciseState,
     position: String,
     clock: (@Composable () -> Unit)?,
-    inventory: Inventory,
     bottomPad: androidx.compose.ui.unit.Dp,
     locked: Boolean,
     extra: Boolean,
@@ -619,7 +613,6 @@ private fun ExercisePage(
             initial = weight,
             kind = NumberKind.WEIGHT,
             unit = item.equipment.weightUnitLabel,
-            values = GearWeights.all(item.gear, inventory),
             onDismiss = { typing = null },
             onPick = { weight = it; typing = null }
         )
@@ -690,10 +683,10 @@ private fun ExercisePage(
             BigStepper(
                 caption = "CIĘŻAR · ${item.equipment.weightUnitLabel.uppercase()}",
                 value = Loading.fmt(weight),
-                onMinus = { weight = GearWeights.next(weight, item.gear, inventory, up = false) },
-                onPlus = { weight = GearWeights.next(weight, item.gear, inventory, up = true) },
-                // Wpisany ręką ciężar dociąga się do tego, co da się złożyć
-                // z talerzy - arkusz mówi, ile wyjdzie, zanim się zapisze.
+                onMinus = { weight = StepLadder.next(weight, item.plusStep, up = false) },
+                onPlus = { weight = StepLadder.next(weight, item.plusStep, up = true) },
+                // Skok nie zawsze trafia w to, co stoi na stojaku - wtedy
+                // ciężar wybiera się ręką, dowolny.
                 onValueClick = { typing = "w" }
             )
             Spacer(Modifier.height(10.dp))
@@ -768,10 +761,9 @@ private fun ExercisePage(
         EditSetDialog(
             entry = s,
             exerciseName = item.exerciseName,
-            gear = item.gear,
+            step = item.plusStep,
             unit = item.equipment.weightUnitLabel,
             showWeight = item.hasTargetWeight,
-            inventory = inventory,
             onDismiss = { editingSet = null },
             onSave = { w, r, v ->
                 onUpdateSet(s.id, w, r, v)
@@ -954,7 +946,6 @@ private fun RestPanel(
     totalSec: Int,
     frozenAt: Long?,
     next: ExerciseState?,
-    inventory: Inventory,
     rirSet: SetEntry?,
     onRir: (SetEntry, Int?) -> Unit,
     onSkipRir: () -> Unit,
@@ -971,7 +962,7 @@ private fun RestPanel(
     ) {
         Column(Modifier.padding(14.dp)) {
             if (endsAt != null) {
-                RestCountdown(endsAt, totalSec, frozenAt, next, inventory, onTimeUp, onSkipRest)
+                RestCountdown(endsAt, totalSec, frozenAt, next, onTimeUp, onSkipRest)
             }
             if (rirSet != null) {
                 Row(
@@ -1009,7 +1000,6 @@ private fun RestCountdown(
     totalSec: Int,
     frozenAt: Long?,
     next: ExerciseState?,
-    inventory: Inventory,
     onTimeUp: (Long) -> Unit,
     onSkip: () -> Unit
 ) {
@@ -1092,7 +1082,7 @@ private fun suggestionLine(state: ExerciseState): String {
         ProgressionEngine.Reason.AWAITING -> "zmiana czeka na decyzję w planie - ten sam ciężar$from"
         ProgressionEngine.Reason.DELOAD -> "↓ mniej - za mało powtórzeń$from"
         ProgressionEngine.Reason.STALLED -> "↓ mniej - zastój$from"
-        ProgressionEngine.Reason.KEEP -> "progresja wyłączona - jak poprzednio$from"
+        ProgressionEngine.Reason.KEEP -> "ciężar bez zmian$from"
     }
 }
 
@@ -1115,7 +1105,6 @@ private fun ColumnScope.SessionDone(
     states: List<ExerciseState>,
     elapsedMin: Long,
     allComplete: Boolean,
-    inventory: Inventory,
     onAddSet: (ExerciseState, Double, Int) -> Unit,
     onDeleteSet: (Long) -> Unit,
     onUpdateSet: (Long, Double, Int, Int?) -> Unit,
@@ -1127,7 +1116,6 @@ private fun ColumnScope.SessionDone(
     if (open != null) {
         ExerciseReview(
             state = open,
-            inventory = inventory,
             onBack = { openId = null },
             onAddSet = { w, r -> onAddSet(open, w, r) },
             onDeleteSet = onDeleteSet,

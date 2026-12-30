@@ -32,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import pl.gymbro.data.Db
 import pl.gymbro.data.FoodPack
 import pl.gymbro.data.ShopPack
-import pl.gymbro.data.GymRepository
 import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.ProfileRepository
 import pl.gymbro.data.SessionRepository
@@ -151,7 +150,6 @@ fun GymBroApp() {
                     planRepo,
                     SessionRepository(context),
                     ProfileRepository(context),
-                    GymRepository(context),
                     pl.gymbro.data.BodyRepository(context)
                 )
             }

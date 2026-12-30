@@ -48,14 +48,12 @@ import pl.gymbro.data.Equipment
 import pl.gymbro.data.Exercise
 import pl.gymbro.data.ExerciseRepository
 import pl.gymbro.data.ExternalSession
-import pl.gymbro.data.GearItem
-import pl.gymbro.data.GymRepository
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanItem
 import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.ProfileRepository
 import pl.gymbro.data.SessionRepository
 import pl.gymbro.data.SessionSummary
+import pl.gymbro.data.stepOrDefault
 import pl.gymbro.data.SetEntry
 import pl.gymbro.gym.Loading
 import pl.gymbro.gym.ProgressStats
@@ -148,7 +146,6 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
     val sessionRepo = remember { SessionRepository(context) }
     val exerciseRepo = remember { ExerciseRepository(context) }
     val profileRepo = remember { ProfileRepository(context) }
-    val gymRepo = remember { GymRepository(context) }
     val planRepo = remember { PlanRepository(context) }
     val reader = remember { ActivityDetail(context) }
     val goToTab = LocalGoToTab.current
@@ -177,7 +174,6 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
     var history by remember { mutableStateOf<Map<Long, List<SetEntry>>>(emptyMap()) }
     var sameUnit by remember { mutableStateOf<Set<Long>?>(null) }
     var records by remember { mutableStateOf<Map<Long, ProgressStats.Point>>(emptyMap()) }
-    var inventory by remember { mutableStateOf<Inventory?>(null) }
     // Numer, nie blok: po każdej poprawce bloki wczytują się od nowa
     // i trzymany obiekt pokazywałby serie sprzed zmiany.
     var openExercise by remember { mutableStateOf<Long?>(null) }
@@ -232,7 +228,6 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
         val w = summary.watch
         val samples = if (w != null) reader.load(w.startedAt, w.endedAt).heartRate
         else reader.load(summary.startedAt, summary.endedAt).heartRate
-        inventory = withContext(Dispatchers.IO) { gymRepo.inventory() }
         reloadSets(samples)
         hr = samples
         loading = false
@@ -247,13 +242,11 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
 
     // ---- Ćwiczenie otwarte na całym ekranie ----
     val openBlock = blocks.firstOrNull { it.exerciseId == openExercise }
-    val inv = inventory
-    if (openBlock != null && inv != null) {
+    if (openBlock != null) {
         ScreenBackHandler { openExercise = null }
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             ExerciseReview(
                 model = reviewModel(openBlock, exercises[openBlock.exerciseId], summary, history, records, sameUnit),
-                inventory = inv,
                 onBack = { openExercise = null },
                 onAddSet = { w, r ->
                     // Godzina sekundę po ostatniej serii: prawdziwej nikt nie
@@ -282,7 +275,7 @@ fun SessionDetailScreen(summary: SessionSummary, onBack: () -> Unit) {
     // Usunięta ostatnia seria zabiera blok - wtedy wracamy na listę.
     // W efekcie, nie wprost w składaniu: zapis stanu w trakcie rysowania
     // wymusza drugie składanie i potrafi się zapętlić.
-    val zniknal = openBlock == null && openExercise != null && !loading
+    val zniknal = openExercise != null && !loading
     LaunchedEffect(zniknal) { if (zniknal) openExercise = null }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -470,7 +463,9 @@ private fun reviewModel(
         recordNote = records[block.exerciseId]?.let {
             "rekord - wcześniej najwyżej ${wholeKg(it.previousBest)} kg szac. maks."
         },
-        gear = exercise?.gear ?: GearItem.of(equipment),
+        // Skok z planu bywa inny w każdej jednostce, a w historii planu może
+        // już nie być - poprawka idzie o skok samego ćwiczenia.
+        step = stepOrDefault(exercise?.stepKg, equipment),
         unit = equipment.weightUnitLabel,
         nextWeight = last.weightKg,
         nextReps = last.reps

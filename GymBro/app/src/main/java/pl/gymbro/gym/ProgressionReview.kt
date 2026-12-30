@@ -1,10 +1,8 @@
 package pl.gymbro.gym
 
 import pl.gymbro.data.BodyRepository
-import pl.gymbro.data.GymRepository
 import pl.gymbro.data.Phase
 import pl.gymbro.data.WeightTrend
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.PlanRepository
 import pl.gymbro.data.ProfileRepository
 import pl.gymbro.data.ProgressMode
@@ -29,7 +27,6 @@ object ProgressionReview {
         planRepo: PlanRepository,
         sessionRepo: SessionRepository,
         profileRepo: ProfileRepository,
-        gymRepo: GymRepository,
         bodyRepo: BodyRepository,
         session: Session
     ): List<ProgressionAdvisor.Advice> {
@@ -38,7 +35,6 @@ object ProgressionReview {
         if (items.isEmpty()) return emptyList()
 
         val profile = profileRepo.get()
-        val inventory = gymRepo.inventory()
         val ids = items.map { it.exerciseId }
 
         // Masa ciała wchodzi tylko na masie i tylko przy wiarygodnym ważeniu -
@@ -70,8 +66,6 @@ object ProgressionReview {
             ProgressionAdvisor.advise(
                 item = item,
                 history = history,
-                ladder = ladderFor(item, inventory),
-                inventory = inventory,
                 goal = item.goal ?: profile.trainingGoal,
                 phase = profile.phase,
                 rirUseless = useless,
@@ -80,25 +74,6 @@ object ProgressionReview {
             )
         }
     }
-
-    /**
-     * Osiągalne ciężary dla tej pozycji. Pusta lista znaczy "dowolny".
-     *
-     * Ta sama droga, którą liczy ekran treningu i pilot na zegarku - propozycja
-     * nie może wskazać obciążenia, którego nie da się złożyć z talerzy.
-     *
-     * Celowo nie wszystkie progi, a tylko te wygodne z obecnego obciążenia.
-     * Propozycja "80 -> 81,4 kg" jest poprawna arytmetycznie i bezużyteczna
-     * w praktyce, bo oznacza zdjęcie całego kompletu i złożenie innego.
-     * Zasięg liczymy od ciężaru z planu, bo to on jest punktem wyjścia
-     * następnego treningu.
-     */
-    private fun ladderFor(
-        item: pl.gymbro.data.PlanItem,
-        inventory: Inventory
-    ): List<Double> =
-        if (item.hasTargetWeight) GearWeights.handy(item.targetKg, item.gear, inventory, STEP_SPAN)
-        else emptyList()
 
     /**
      * Ile wcześniejszych sesji bierzemy pod uwagę przy liczeniu zastoju.
@@ -111,9 +86,6 @@ object ProgressionReview {
 
     /** Ważeń z ośmiu tygodni - z zapasem na kilka odczytów dziennie. */
     private const val WEIGH_INS = 120
-
-    /** Ile progów w każdą stronę od planu - przy 2,5 kg to pięćdziesiąt kilo. */
-    private const val STEP_SPAN = 20
 
     /**
      * Policzenie propozycji i zapisanie ich przy pozycjach planu.
@@ -131,7 +103,6 @@ object ProgressionReview {
         planRepo: PlanRepository,
         sessionRepo: SessionRepository,
         profileRepo: ProfileRepository,
-        gymRepo: GymRepository,
         bodyRepo: BodyRepository,
         session: Session
     ): Int {
@@ -140,7 +111,7 @@ object ProgressionReview {
         // z tego nie wyszlo. Inaczej doliczanie wracaloby przy kazdym
         // otwarciu aplikacji i wskrzeszalo odrzucone podpowiedzi.
         sessionRepo.markAdvised(session.id)
-        val found = forSession(planRepo, sessionRepo, profileRepo, gymRepo, bodyRepo, session)
+        val found = forSession(planRepo, sessionRepo, profileRepo, bodyRepo, session)
         val byItem = found.associateBy { it.item.id }
         val done = sessionRepo.setsBySessionGrouped(session.id)
 
@@ -252,11 +223,10 @@ object ProgressionReview {
         planRepo: PlanRepository,
         sessionRepo: SessionRepository,
         profileRepo: ProfileRepository,
-        gymRepo: GymRepository,
         bodyRepo: BodyRepository
     ): Int {
         val session = sessionRepo.lastUnadvised() ?: return 0
-        return saveFor(planRepo, sessionRepo, profileRepo, gymRepo, bodyRepo, session)
+        return saveFor(planRepo, sessionRepo, profileRepo, bodyRepo, session)
     }
 
     /** Krótki opis zmiany, do pokazania w karcie. */
@@ -277,7 +247,7 @@ object ProgressionReview {
             "cel ${pl.gymbro.ui.plural(advice.repsTo ?: advice.item.repsTo, "powtórzenie", "powtórzenia", "powtórzeń")} w serii"
     }
 
-    private fun fmt(v: Double): String =
-        if (kotlin.math.abs(v - Math.round(v)) < 0.01) Math.round(v).toString()
-        else String.format(java.util.Locale.getDefault(), "%.1f", v)
+    // Ten sam zapis co na ekranach: z jednym miejscem po przecinku 36,15
+    // stawało na karcie jako „36,2", czyli ciężar, którego nikt nie ustawi.
+    private fun fmt(v: Double): String = Loading.fmt(v)
 }

@@ -29,8 +29,8 @@ tools/gr.sh :app:testDebugUnitTest --tests "*duze przekroczenie zakresu*"
 Android Studio radzi sobie samo: **Open** → wskaż folder `GymBro`, a przy
 zgłoszeniu braku wrappera zgódź się na jego wygenerowanie.
 
-Testy chodzą na JVM, bez telefonu i emulatora - cała logika progresji, doboru
-talerzy i analiz jest od Androida niezależna i tak jest celowo.
+Testy chodzą na JVM, bez telefonu i emulatora - cała logika progresji
+i analiz jest od Androida niezależna i tak jest celowo.
 
 ### Płynność mierz na wariancie release
 
@@ -65,7 +65,7 @@ app/src/main/java/pl/gymbro/
 ├── MainActivity.kt    pięć zakładek: Trening, Kalorie, Waga, Plan, Profil
 ├── data/              SQLite bez ORM: schemat, migracje, repozytoria, modele,
 │                      zestaw i paczki produktów
-├── gym/               logika treningu: progresja, talerze, analizy, stan sesji
+├── gym/               logika treningu: progresja, skok ciężaru, analizy, stan sesji
 ├── nutrition/         cele, wydatek z bilansu energii, porcje, własne dania
 ├── net/               serwer na pętli zwrotnej dla zegarka, usługa go trzymająca,
 │                      zapytania do Open Food Facts
@@ -112,7 +112,7 @@ ciężar idzie w górę.
 | `gym/ProgressionEngine.kt` | ciężar na dzisiejszą sesję |
 | `gym/ProgressionAdvisor.kt` | propozycje zmian w planie po treningu, czysta funkcja |
 | `gym/ProgressionReview.kt` | ładowanie z bazy i zapis propozycji |
-| `gym/PlateCalculator.kt` | co da się złożyć z posiadanych talerzy |
+| `gym/StepLadder.kt` | plus, minus i zejście z ciężaru o skok z planu |
 
 Doradca nie dotyka bazy, dzięki czemu reguły testuje się na wymyślonych danych.
 Skąd się biorą liczby - źródła z literatury i wyraźnie oznaczone miejsca, gdzie

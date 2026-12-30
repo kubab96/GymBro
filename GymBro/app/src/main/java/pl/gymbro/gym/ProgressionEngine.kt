@@ -1,8 +1,5 @@
 package pl.gymbro.gym
 
-import pl.gymbro.data.GearItem
-import pl.gymbro.data.GearLoad
-import pl.gymbro.data.Inventory
 import pl.gymbro.data.ProgressMode
 import pl.gymbro.data.SetEntry
 import kotlin.math.abs
@@ -17,9 +14,9 @@ import kotlin.math.abs
  *
  * Dwie rzeczy odróżniają to od typowych kalkulatorów:
  *
- * **Podbicie idzie na realny próg z Twoich talerzy**, a nie o sztywne 2,5 kg.
- * Przy jednym ćwiczeniu następny możliwy skok to +1,5%, przy innym +15% - i to
- * drugie bywa powodem, dla którego progresja staje.
+ * **Podbicie idzie o skok ustawiony przy ćwiczeniu**, a nie o sztywne 2,5 kg.
+ * Przy jednym ćwiczeniu to +1,5%, przy innym +15% - i to drugie bywa powodem,
+ * dla którego progresja staje.
  *
  * **Zastój jest wykrywany po liczbie sesji na tym samym ciężarze**, a nie po
  * samym nieosiągnięciu zakresu. Jedna słabsza sesja to szum; cztery z rzędu
@@ -71,25 +68,25 @@ object ProgressionEngine {
         val weightKg: Double,
         val reps: Int,
         val reason: Reason,
-        val note: String,
-        /** Załadunek, jeśli sprzęt składa się z talerzy. */
-        val loading: Loading? = null
+        val note: String
     )
 
     /**
-     * @param gear na czym robisz ćwiczenie - progi ciężaru liczy z niego [GearWeights]
+     * @param step o ile chodzi ciężar, w górę i w dół
      * @param history sesje z tym ćwiczeniem, od najnowszej. Każda to lista serii.
      * @param progress co w tym ćwiczeniu wolno podnosić. Blokada dotyczy dokładania:
      *   zejście przy za dużym ciężarze zostaje w każdym trybie poza wyłączonym.
+     * @param raiseWeight czy ciężar może rosnąć - false także wtedy, gdy ćwiczenie
+     *   nie ma skoku ([pl.gymbro.data.PlanItem.raisesWeight])
      */
     fun suggest(
-        gear: GearItem,
+        step: Double,
         targetKg: Double,
         repsFrom: Int,
         repsTo: Int,
         history: List<List<SetEntry>>,
-        inventory: Inventory,
-        progress: ProgressMode = ProgressMode.ALL
+        progress: ProgressMode = ProgressMode.ALL,
+        raiseWeight: Boolean = progress.weight
     ): Suggestion {
         val last = history.firstOrNull()?.filter { !it.isWarmup }.orEmpty()
 
@@ -103,18 +100,16 @@ object ProgressionEngine {
                 weightKg = w,
                 reps = r,
                 reason = if (last.isEmpty()) Reason.FIRST_TIME else Reason.HOLD,
-                note = "Bez ustawionego celu powtórzeń nie podpowiadam progresji.",
-                loading = GearWeights.loading(w, gear, inventory)
+                note = "Bez ustawionego celu powtórzeń nie podpowiadam progresji."
             )
         }
 
         if (last.isEmpty()) {
             return Suggestion(
-                weightKg = GearWeights.nearest(targetKg, gear, inventory),
+                weightKg = targetKg,
                 reps = repsFrom,
                 reason = Reason.FIRST_TIME,
-                note = "Pierwszy raz w tym ćwiczeniu - ciężar z planu.",
-                loading = GearWeights.loading(targetKg, gear, inventory)
+                note = "Pierwszy raz w tym ćwiczeniu - ciężar z planu."
             )
         }
 
@@ -147,7 +142,7 @@ object ProgressionEngine {
         // powtórzenie więcej - wyciszone były tylko propozycje po treningu.
         if (progress == ProgressMode.OFF) {
             return keep(
-                gear, workingWeight, minReps.coerceAtMost(repsTo), inventory,
+                workingWeight, minReps.coerceAtMost(repsTo),
                 "Progresja wyłączona - to samo, co ostatnio."
             )
         }
@@ -156,8 +151,8 @@ object ProgressionEngine {
             // Komplet powtórzeń przy ciężarze, który ma stać: nie ma czego
             // dokładać ani w górę, ani w zakresie. Przed regułą zastoju, bo
             // stanie na jednym ciężarze jest tu zamiarem, nie problemem.
-            allAtTop && !progress.weight -> keep(
-                gear, workingWeight, repsTo, inventory,
+            allAtTop && !raiseWeight -> keep(
+                workingWeight, repsTo,
                 "Komplet $repsTo powtórzeń. Ciężar w tym ćwiczeniu zostaje."
             )
 
@@ -167,47 +162,45 @@ object ProgressionEngine {
             // pokazywał co innego niż zegarek.
             //
             // Plan wyżej niż ostatni trening: podbicie przyjęte, cel od dołu.
-            (allAtTop || (tooEasy && progress.weight)) && targetKg > workingWeight + 0.01 -> {
+            (allAtTop || (tooEasy && raiseWeight)) && targetKg > workingWeight + 0.01 -> {
                 Suggestion(
-                    weightKg = GearWeights.nearest(targetKg, gear, inventory),
+                    weightKg = targetKg,
                     reps = repsFrom,
                     reason = if (allAtTop) Reason.INCREASE else Reason.INCREASE_EASY,
-                    note = "Nowy ciężar z planu - zacznij od $repsFrom powtórzeń.",
-                    loading = GearWeights.loading(targetKg, gear, inventory)
+                    note = "Nowy ciężar z planu - zacznij od $repsFrom powtórzeń."
                 )
             }
 
             // Plan na tym samym ciężarze: karta z podbiciem czeka na przyjęcie.
             // Cel z dołu zakresu znaczył tu: ten sam ciężar, cztery powtórzenia
             // mniej niż ostatnio. Do przyjęcia karty - ten sam ciężar i komplet.
-            (allAtTop || (tooEasy && progress.weight)) && targetKg > 0.0 -> {
+            (allAtTop || (tooEasy && raiseWeight)) && targetKg > 0.0 -> {
                 val cel = ProgressionAdvisor.repsGoal(workingSets, repsFrom, repsTo)
                 Suggestion(
                     weightKg = targetKg,
                     reps = cel,
                     reason = Reason.AWAITING,
                     note = "Cel zrobiony - zmiana czeka na przyjęcie w planie. " +
-                        "Do tego czasu ten sam ciężar, cel $cel.",
-                    loading = GearWeights.loading(targetKg, gear, inventory)
+                        "Do tego czasu ten sam ciężar, cel $cel."
                 )
             }
 
             // Bez ciężaru w planie ciężar prowadzi sam silnik - niżej.
 
             allAtTop -> increase(
-                gear, workingWeight, repsFrom, inventory, workingSets,
+                step, workingWeight, repsFrom, workingSets,
                 Reason.INCREASE,
                 "Średnio $repsTo powtórzeń na serię - czas na więcej."
             )
 
-            tooEasy && progress.weight -> increase(
-                gear, workingWeight, repsFrom, inventory, workingSets,
+            tooEasy && raiseWeight -> increase(
+                step, workingWeight, repsFrom, workingSets,
                 Reason.INCREASE_EASY,
                 "Zapas 3+ powtórzeń w każdej serii - ciężar jest za lekki."
             )
 
             tooHeavy && streak >= 2 -> deload(
-                gear, workingWeight, repsFrom, inventory,
+                step, workingWeight, repsFrom,
                 Reason.DELOAD,
                 "Drugi raz na tym ciężarze, a średnio wychodzi poniżej $start powtórzeń - " +
                     "lżejszy ciężar pozwoli ruszyć dalej."
@@ -215,8 +208,8 @@ object ProgressionEngine {
 
             // Zastój to brak ruchu ciężaru - przy ciężarze, który ma stać,
             // ta reguła zgłaszałaby jako problem dokładnie to, o co proszono.
-            streak >= STALL_SESSIONS && progress.weight -> deload(
-                gear, workingWeight, repsFrom, inventory,
+            streak >= STALL_SESSIONS && raiseWeight -> deload(
+                step, workingWeight, repsFrom,
                 Reason.STALLED,
                 "Od $streak treningów ten sam ciężar i wciąż poniżej celu."
             )
@@ -224,9 +217,9 @@ object ProgressionEngine {
             // Powtórzeń nie dokładamy: zostaje to, co wyszło ostatnio, a ciężar
             // ruszy dopiero wtedy, gdy sam dobijesz do góry zakresu.
             !progress.reps -> keep(
-                gear, workingWeight, minReps.coerceAtMost(repsTo), inventory,
-                "Ten sam ciężar i te same powtórzenia. " +
-                    "Ciężar wzrośnie po $repsTo w każdej serii."
+                workingWeight, minReps.coerceAtMost(repsTo),
+                "Ten sam ciężar i te same powtórzenia." +
+                    if (raiseWeight) " Ciężar wzrośnie po $repsTo w każdej serii." else ""
             )
 
             else -> Suggestion(
@@ -235,25 +228,22 @@ object ProgressionEngine {
                 // treningu - jedna słaba seria nie cofa celu całości.
                 reps = ProgressionAdvisor.repsGoal(workingSets, repsFrom, repsTo),
                 reason = Reason.HOLD,
-                note = "Ten sam ciężar, dołóż powtórzeń. Ciężar w górę po średnio $repsTo na serię.",
-                loading = GearWeights.loading(workingWeight, gear, inventory)
+                note = "Ten sam ciężar, dołóż powtórzeń." +
+                    if (raiseWeight) " Ciężar w górę po średnio $repsTo na serię." else ""
             )
         }
     }
 
     /** Ten sam ciężar i podane powtórzenia - bez dokładania czegokolwiek. */
     private fun keep(
-        gear: GearItem,
         weight: Double,
         reps: Int,
-        inv: Inventory,
         note: String
     ): Suggestion = Suggestion(
         weightKg = weight,
         reps = reps,
         reason = Reason.KEEP,
-        note = note,
-        loading = GearWeights.loading(weight, gear, inv)
+        note = note
     )
 
     /** Najmniejszy zapas, ale tylko gdy wpisano go w każdej serii - jak w doradcy. */
@@ -261,33 +251,27 @@ object ProgressionEngine {
         if (sets.isNotEmpty() && sets.all { it.rir != null }) sets.minOf { it.rir!! } else null
 
     private fun increase(
-        gear: GearItem,
+        step: Double,
         current: Double,
         repsFrom: Int,
-        inv: Inventory,
         lastSets: List<SetEntry>,
         reason: Reason,
         note: String
     ): Suggestion {
-        val next = GearWeights.next(current, gear, inv, up = true)
-        if (next < current + 0.01) {
-            // Koniec talerzy albo stosu. Proponowanie ciężaru, którego nie da
-            // się ustawić, byłoby gorsze niż brak propozycji. Powtórzenia rosną
-            // dalej, bez sufitu zakresu - nie ma innej drogi. Dotąd zegarek
-            // proponował tu dół zakresu, czyli cofał o kilka powtórzeń
-            // kogoś, kto właśnie dobił górę.
+        if (current <= 0.0) {
+            // Sama masa ciała: nie ma czego podnosić. Powtórzenia rosną bez
+            // sufitu zakresu - nie ma innej drogi. Dół zakresu cofałby tu
+            // o kilka powtórzeń kogoś, kto właśnie dobił górę.
             return Suggestion(
                 weightKg = current,
                 reps = ProgressionAdvisor.repsGoal(lastSets, repsFrom, Int.MAX_VALUE),
                 reason = Reason.HOLD,
-                note = (if (gear.load == GearLoad.PLATES) "To najcięższy układ, jaki złożysz z posiadanych talerzy. "
-                else "To najcięższy ciężar na tym sprzęcie. ") + "Rosną powtórzenia, a po nich serie.",
-                loading = GearWeights.loading(current, gear, inv)
+                note = "Rosną powtórzenia, a po nich serie."
             )
         }
-        // Przepaść: następny próg istnieje, ale z równoważności wychodzi na
-        // nim mniej, niż trzeba na początek. Ta sama reguła co karta po treningu -
-        // zostajesz i dokładasz powtórzeń, aż skok będzie w zasięgu. Lekki
+        val next = StepLadder.next(current, step, up = true)
+        // Przepaść: z równoważności wychodzi na następnym ciężarze mniej, niż
+        // trzeba na początek. Ta sama reguła co karta po treningu - zostajesz i dokładasz powtórzeń, aż skok będzie w zasięgu. Lekki
         // wyciąg ma tę samą przepaść co hantle: 20 → 22,5 kg to 12,5%.
         val naWyzszym = ProgressionAdvisor.repsAt(lastSets, current, next, rirOf(lastSets))
         if (naWyzszym < ProgressionAdvisor.startReps(repsFrom)) {
@@ -296,8 +280,7 @@ object ProgressionEngine {
                 reps = ProgressionAdvisor.repsGoal(lastSets, repsFrom, Int.MAX_VALUE),
                 reason = Reason.HOLD,
                 note = "Do ${Loading.fmt(next)} kg za daleko - wyszłoby około " +
-                    "$naWyzszym powtórzeń. Rosną powtórzenia, potem ciężar.",
-                loading = GearWeights.loading(current, gear, inv)
+                    "$naWyzszym powtórzeń. Rosną powtórzenia, potem ciężar."
             )
         }
         val pct = (next - current) / current * 100
@@ -305,28 +288,25 @@ object ProgressionEngine {
             weightKg = next,
             reps = repsFrom,
             reason = reason,
-            note = note + "  Skok %+.1f%%.".format(pct),
-            loading = GearWeights.loading(next, gear, inv)
+            note = note + "  Skok %+.1f%%.".format(pct)
         )
     }
 
     private fun deload(
-        gear: GearItem,
+        step: Double,
         current: Double,
         repsFrom: Int,
-        inv: Inventory,
         reason: Reason,
         note: String
     ): Suggestion {
-        val weight = GearWeights.lighter(current, DELOAD_FACTOR, gear, inv)
+        val lighter = StepLadder.backOff(current, step, DELOAD_FACTOR)
         return Suggestion(
-            weightKg = weight,
+            weightKg = lighter ?: current,
             reps = repsFrom,
             reason = reason,
-            // Na najlżejszej płycie nie ma z czego zejść, a notatka obiecywała
+            // Poniżej jednego skoku nie ma z czego zejść, a notatka obiecywała
             // lżejszy ciężar.
-            note = if (weight < current - 0.01) note else "To najlżejszy ciężar na tym sprzęcie. Zostań przy nim.",
-            loading = GearWeights.loading(weight, gear, inv)
+            note = if (lighter != null) note else "Lżej się już nie da. Zostań przy tym ciężarze."
         )
     }
 }

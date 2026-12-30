@@ -21,18 +21,21 @@ enum class Equipment {
     /**
      * Kettlebell - gotowy ciężar w jednej ręce, nie składany z talerzy.
      *
-     * Osobno od hantla, bo hantel przy ograniczonych obciążeniach liczy się
-     * z talerzy na uchwycie - a kettlebella nikt nie skręca z krążków.
-     * Liczony jak maszyna: stały krok (4 kg, patrz [Seed.kettlebellSteps]).
+     * Osobno od hantla, bo rośnie innym skokiem: co 4 kg ([KETTLEBELL_STEP_KG]).
      */
     KETTLEBELL,
 
     /** Gumy oporowe. Bez ciężaru w kilogramach - opór idzie z koloru gumy. */
     BAND;
 
-    /** Czy ciężar tego sprzętu składamy z talerzy, czy bierzemy jako gotową liczbę. */
-    val isPlateLoaded: Boolean
-        get() = this == BARBELL || this == DUMBBELL_PAIR || this == DUMBBELL_SINGLE
+    /**
+     * Czy ćwiczenie ma własny ciężar, a więc i skok na start.
+     *
+     * Przy masie ciała i gumach nie: kilogramy są tam co najwyżej dodatkiem
+     * (pas, kamizelka) i pole na skok pytałoby o coś, czego zwykle nie ma.
+     */
+    val hasOwnWeight: Boolean
+        get() = this != BODYWEIGHT && this != BAND
 
     /** Jak opisać ciężar w interfejsie. */
     val weightUnitLabel: String
@@ -55,8 +58,11 @@ data class Exercise(
     val muscleGroup: String,
     val isCustom: Boolean = false,
 
-    /** Na czym robisz to ćwiczenie - stąd biorą się jego ciężary i krok plusa. */
-    val gear: GearItem = GearItem.of(equipment)
+    /**
+     * Skok na start: dodanie ćwiczenia do jednostki przepisuje go do planu
+     * ([PlanItem.stepKg]) i od tej chwili liczy się tamten. null - bez skoku.
+     */
+    val stepKg: Double? = null
 )
 
 /**
@@ -157,8 +163,13 @@ data class PlanItem(
     /** Co w tym ćwiczeniu wolno aplikacji podnosić - patrz [ProgressMode]. */
     val progress: ProgressMode = ProgressMode.ALL,
 
-    /** Pozycja z bazy sprzętu, na której robisz to ćwiczenie - patrz [Exercise.gear]. */
-    val gear: GearItem = GearItem.of(equipment),
+    /**
+     * „Zwiększaj ciężar o" - skok tego ćwiczenia w tej jednostce.
+     *
+     * null znaczy „bez skoku" i jest zwykłym wyborem: aplikacja nie proponuje
+     * wtedy większego ciężaru, tylko powtórzenia ([effectiveProgress]).
+     */
+    val stepKg: Double? = null,
 
     /** Czekajaca propozycja zmiany. null = nie ma zadnej. */
     val advice: StoredAdvice? = null
@@ -170,6 +181,21 @@ data class PlanItem(
      * schematu bazy i bez ryzykownej migracji kolumn NOT NULL.
      */
     val hasTargetWeight: Boolean get() = targetKg > 0.0
+
+    /** O ile naprawdę chodzą plus i minus - także bez ustawionego skoku. */
+    val plusStep: Double get() = stepOrDefault(stepKg, equipment)
+
+    /**
+     * Czy aplikacji wolno zaproponować większy ciężar.
+     *
+     * Bez skoku nie: nie wiadomo, o ile, więc rosną powtórzenia - tak samo jak
+     * w trybie „bez ciężaru". Skoku nie potrzebuje tylko masa ciała bez pasa,
+     * bo nie ma tam czego podnosić. Sztanga bez wpisanego ciężaru to nie to
+     * samo: ciężar ma z historii i bez tego rosła o 2,5 kg wbrew „bez skoku".
+     */
+    val raisesWeight: Boolean
+        get() = progress.weight && (stepKg != null || (!hasTargetWeight && !equipment.hasOwnWeight))
+
     val hasRepRange: Boolean get() = repsFrom > 0 && repsTo > 0
     val hasRest: Boolean get() = restSec > 0
 
@@ -431,37 +457,16 @@ enum class ProgressMode(val code: Int, val label: String) {
 enum class Phase { CUT, MAINTAIN, BULK }
 
 /**
- * Profil użytkownika: dane do wzorów oraz to, czym dysponuje.
+ * Profil użytkownika: dane do wzorów i cel.
  *
- * Domyślnie **nic nie jest ograniczone** - zakładamy pełną siłownię i dowolne
- * obciążenia. Ograniczenia są świadomą decyzją, a nie stanem wyjściowym:
- * aplikacja nie ma prawa zakładać, że czegoś nie masz.
+ * Sprzętu tu nie ma celowo. Lista maszyn, gryfów i talerzy, z której aplikacja
+ * wyliczała ciężary, była cięższa w utrzymaniu niż to, co dawała: skok ustawia
+ * się teraz jedną liczbą przy ćwiczeniu w planie ([PlanItem.stepKg]).
  */
 data class UserProfile(
     val heightCm: Double? = null,
     val sex: Sex = Sex.MALE,
     val birthYear: Int? = null,
-
-    /**
-     * Czy sprzęt i obciążenia są dostosowane do tego, co faktycznie masz.
-     *
-     * false = pełna siłownia i dowolny ciężar. Jeden przełącznik zamiast
-     * dwóch osobnych („mam wszystko" i „dowolny ciężar"): oba pytały o to
-     * samo - czy trenujesz tam, gdzie jest wszystko - i dawało się ustawić
-     * je sprzecznie. W bazie siedzi w kolumnie `limited_weights`, bo to ona
-     * do tej pory decydowała o liczeniu z talerzy.
-     */
-    val customGear: Boolean = false,
-
-    /**
-     * Wybrany sprzęt. Liczy się tylko przy [customGear].
-     *
-     * Pusty zbiór znaczy „bez ograniczeń", nie „nic nie mam": inaczej
-     * włączenie dostosowania, zanim cokolwiek się doda, chowałoby wszystkie
-     * ćwiczenia. Zbiór zostaje w bazie także przy wyłączonym przełączniku,
-     * żeby wyłączenie na próbę nie kasowało listy.
-     */
-    val ownedGear: Set<Gear> = emptySet(),
 
     /** Domyslny cel treningowy; pozycja planu moze go nadpisac. */
     val trainingGoal: TrainingGoal = TrainingGoal.MIXED,
@@ -487,49 +492,6 @@ data class UserProfile(
 ) {
     val age: Int?
         get() = birthYear?.let { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) - it }
-
-    /**
-     * Rodzaje ćwiczeń, które da się wykonać. null oznacza „wszystko dostępne".
-     *
-     * Masa ciała wchodzi zawsze - pompki nie wymagają niczego z listy.
-     */
-    val ownedEquipment: Set<Equipment>?
-        get() = if (!customGear || ownedGear.isEmpty()) null
-        else ownedGear.flatMapTo(mutableSetOf(Equipment.BODYWEIGHT)) { it.covers }
-
-    /** Czy ten rodzaj sprzętu jest w zasięgu. */
-    fun canDo(equipment: Equipment): Boolean =
-        ownedEquipment?.contains(equipment) ?: true
-
-    /**
-     * Czy to konkretne ćwiczenie da się zrobić - rodzaj sprzętu plus to, czego
-     * wymaga samo ćwiczenie ([Seed.needsOf]): stojaki przy przysiadzie, drążek
-     * przy podciąganiu.
-     *
-     * Bez listy sprzętu zawsze tak - to ścieżka „mam dostęp do wszystkiego".
-     */
-    fun canDoExercise(name: String, equipment: Equipment): Boolean =
-        ownedEquipment == null || (canDo(equipment) && Seed.needsMet(name, ownedGear))
-
-    /**
-     * To samo dla ćwiczenia z bazy, które mogło zostać przepięte na inny sprzęt.
-     *
-     * „Suwnica" przestawiona na własną maszynę dalej nazywa się „Suwnica", więc
-     * lista wymagań po nazwie chowałaby ją przez brak suwnicy z katalogu. Grupa
-     * wymagań, w której siedzi podmieniony sprzęt, odpada, a reszta zostaje:
-     * przysiad na własnej sztandze dalej potrzebuje stojaków.
-     */
-    fun canDo(e: Exercise): Boolean {
-        if (ownedEquipment == null) return true
-        // Własne ćwiczenie stoi na głównej pozycji rodzaju, dopóki nikt nie wskazał
-        // innej - i wtedy, jak dotąd, wystarcza dowolny sprzęt tego rodzaju.
-        val zwykle = Seed.libraryEntry(e.name)?.let { Seed.gearOf(it.first, it.second) } ?: Gear.mainOf(e.equipment)
-        if (!e.gear.isCustom && e.gear.kind == zwykle) return canDoExercise(e.name, e.equipment)
-        val mam = e.gear.owned || !e.gear.kind.selectable ||
-            // Kto ma parę hantli, ten ma i jeden.
-            (e.gear.kind == Gear.DUMBBELL_SINGLE && Gear.DUMBBELL_PAIR in ownedGear)
-        return mam && Seed.needsOf(e.name).filter { zwykle !in it }.all { grupa -> grupa.any { it in ownedGear } }
-    }
 }
 
 /**
@@ -625,28 +587,6 @@ data class DailyMetric(
     val day: Long,
     val kind: MetricKind,
     val value: Double
-)
-
-data class Plate(
-    val id: Long = 0,
-    val kg: Double,
-    val count: Int,
-    val fitsBarbell: Boolean = true
-)
-
-/**
- * Sprzęt, jakim dysponujesz. Wszystko edytowalne, nic zaszyte w kodzie.
- *
- * [unlimited] oznacza, że obciążenie nie jest ograniczone talerzami - tak jest
- * domyślnie i tak działa siłownia komercyjna. Kalkulator załadunku jest wtedy
- * wyłączony, a ciężar zmienia się stałym krokiem. Tak samo jest przy
- * dostosowanym sprzęcie bez ani jednego talerza na liście: pusta lista to
- * „nie podałem", a nie „mam sam gryf".
- */
-data class Inventory(
-    val barKg: Double,
-    val plates: List<Plate>,
-    val unlimited: Boolean = false
 )
 
 /**

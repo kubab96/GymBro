@@ -35,7 +35,7 @@ W zakładce Plan układamy plan treningowy. Możemy wybrać jeden z ponad pięć
 
 ## Profil
 
-W zakładce Profil zaznaczamy sprzęt, który mamy do dyspozycji. Aplikacja pokazuje wtedy tylko plany i ćwiczenia możliwe do wykonania tym sprzętem, a po wpisaniu gryfu i talerzy proponuje wyłącznie ciężary, które da się z nich złożyć.
+Przy każdym ćwiczeniu w planie ustawiamy, o ile ma rosnąć ciężar, na przykład 1,15 albo 2,5 kg. O tyle chodzą plus i minus na telefonie i na zegarku, i o tyle rośnie propozycja po treningu. Dodawane ćwiczenie ma skok podpowiedziany według partii i sprzętu.
 
 ## Dodatkowo: pilot na zegarku
 

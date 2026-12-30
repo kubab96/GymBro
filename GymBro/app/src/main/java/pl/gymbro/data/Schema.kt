@@ -49,8 +49,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
          * 33 - ulubione produkty i dania (food_favorite)
          * 34 - kolejnosc treningow w planie, z powtorkami (program_slot)
          * 35 - baza sprzetu (gear_item) i sprzet przypisany do cwiczenia
+         * 36 - skok ciezaru przy cwiczeniu w planie; bazy sprzetu nikt juz nie czyta
          */
-        const val VERSION = 35
+        const val VERSION = 36
 
         /**
          * Stan aplikacji - pary klucz-wartosc, ktore nie naleza do zadnej
@@ -72,12 +73,11 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         )
 
         /**
-         * Krok ciężaru przy ćwiczeniu. Od wersji 35 siedzi w bazie sprzętu.
+         * Skok ciężaru ćwiczenia na start - do planu przepisuje go dodanie
+         * ćwiczenia do jednostki, i od tej chwili liczy się `plan_item.step_kg`.
          *
-         * NULL znaczy „konwencja", czyli [DEFAULT_STEP_KG], a nie „zero".
-         * Dlatego kolumna jest bez NOT NULL i bez wartości domyślnej:
-         * wpisana dwójka i pół byłaby nie do odróżnienia od tej, którą
-         * użytkownik faktycznie wybrał, a to różnica przy podpowiedziach.
+         * NULL znaczy „bez skoku", a nie „zero". Dlatego kolumna jest bez
+         * NOT NULL i bez wartości domyślnej.
          */
         private val V20_STATEMENTS = listOf(
             "ALTER TABLE exercise ADD COLUMN weight_step REAL"
@@ -284,11 +284,13 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
 
         /**
          * Baza sprzetu: jedna pozycja na sztange, wyciag i kazda maszyne,
-         * z ciezarami, ktore da sie na niej ustawic - patrz [GearItem].
+         * z ciezarami, ktore da sie na niej ustawic.
          *
          * Zastepuje `user_profile.owned_equipment`, `gym_profile.bar_kg`
-         * i `exercise.weight_step`. Tamte kolumny zostaja, ale nikt ich juz
-         * nie czyta. Wiersze wstawia [GearCatalog].
+         * i `exercise.weight_step`. Pierwszych dwoch nikt juz nie czyta,
+         * a trzecia od wersji 36 wrocila jako skok na start. Sama tabela jest
+         * od tej wersji pusta na świeżej bazie i nieczytana na starej - ciężar
+         * wynika ze skoku przy ćwiczeniu.
          */
         private val V35_STATEMENTS = listOf(
             """
@@ -308,6 +310,17 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
             """.trimIndent(),
             "ALTER TABLE exercise ADD COLUMN gear_id INTEGER REFERENCES gear_item(id)",
             "CREATE INDEX idx_exercise_gear ON exercise(gear_id)"
+        )
+
+        /**
+         * „Zwiększaj ciężar o" - skok ćwiczenia w tej jednostce.
+         *
+         * Przy pozycji planu, nie przy ćwiczeniu, bo progresja też liczy się
+         * osobno w każdej jednostce. NULL to „bez skoku": aplikacja proponuje
+         * wtedy powtórzenia, nie ciężar.
+         */
+        private val V36_STATEMENTS = listOf(
+            "ALTER TABLE plan_item ADD COLUMN step_kg REAL"
         )
 
         /**
@@ -888,6 +901,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         V33_STATEMENTS.forEach { db.execSQL(it) }
         V34_STATEMENTS.forEach { db.execSQL(it) }
         V35_STATEMENTS.forEach { db.execSQL(it) }
+        V36_STATEMENTS.forEach { db.execSQL(it) }
 
         Seed.populate(db)
         FoodSeed.populate(db)
@@ -1047,11 +1061,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         }
 
         // Ta sama droga co wyzej, tylko z kettlebellami i gumami - nowymi
-        // rodzajami sprzetu. Krok 4 kg osobno, bo seedExerciseLibrary nie
-        // zna kolumny weight_step (patrz Seed.kettlebellSteps).
+        // rodzajami sprzetu. Skoki wpisuje dopiero wersja 36, wszystkim naraz.
         if (oldVersion < 26) {
             Seed.seedExerciseLibrary(db)
-            Seed.kettlebellSteps(db)
         }
 
         if (oldVersion < 27) {
@@ -1089,11 +1101,17 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
             V34_STATEMENTS.forEach { db.execSQL(it) }
         }
 
-        // Caly katalog od razu, "mam" i gryf z dotychczasowych ustawien,
-        // a kazde cwiczenie z pozycja, na ktorej sie je robi.
+        // Sama tabela: katalogu sprzetu nikt juz nie czyta, ale schemat ma byc
+        // ten sam co na swiezej instalacji.
         if (oldVersion < 35) {
             V35_STATEMENTS.forEach { db.execSQL(it) }
-            GearCatalog.populate(db)
+        }
+
+        // Najpierw skoki cwiczen, bo z nich biora sie skoki w planach.
+        if (oldVersion < 36) {
+            V36_STATEMENTS.forEach { db.execSQL(it) }
+            Seed.stepStatements().forEach { db.execSQL(it) }
+            Seed.planStepStatements().forEach { db.execSQL(it) }
         }
     }
 }

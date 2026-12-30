@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -33,8 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +73,7 @@ import kotlin.math.sin
 internal enum class NumberKind {
     /** Liczba całkowita: serie, powtórzenia. */
     COUNT,
-    /** Ciężar - skala z [values], zwykle tylko to, co da się złożyć. */
+    /** Ciężar: pełne kilogramy na łuku, końcówka w rzędzie pod nim. */
     WEIGHT,
     /** Czas przerwy co 5 sekund. */
     TIME
@@ -90,10 +95,13 @@ private const val LABEL_EVERY = 4
  * da się kręcić kciukiem między seriami, a plus i minus po bokach zostają
  * na pojedynczy krok.
  *
- * Skala ciężaru to tylko to, co da się złożyć z talerzy ([pl.gymbro.gym.GearWeights.all]) -
- * ciężar, którego nie da się nałożyć, nie jest ciężarem.
+ * Ciężar kręci się pełnymi kilogramami, a końcówkę (co 0,05 kg) wybiera się
+ * w rzędzie pod łukiem. Na jednej skali co 0,05 kg droga z 40 do 60 kg miała
+ * czterysta kresek; skala co skok ćwiczenia nie pozwalała za to ustawić ciężaru
+ * spoza niego, a talerzyk 1,15 daje właśnie takie.
  *
- * @param values skala; bez niej - liczby od 1 do [max] albo czas co 5 s
+ * @param max koniec skali; bez niego 100, a przy ciężarze 300 kg
+ * @param values własna skala, już bez końcówek - tak wybiera się gramy i porcje jedzenia
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,18 +110,27 @@ internal fun NumberEntrySheet(
     initial: Double,
     kind: NumberKind,
     unit: String = "",
-    max: Double = 100.0,
+    max: Double? = null,
     values: List<Double>? = null,
     onDismiss: () -> Unit,
     onPick: (Double) -> Unit
 ) {
+    // Ciężar w setnych kilograma: na ułamkach dwójkowych 36,15 nie równa się 36,15.
+    val zKoncowka = kind == NumberKind.WEIGHT && values == null
+    val setne = (initial.coerceAtLeast(0.0) * 100).roundToInt()
+    val calosc = if (zKoncowka) (setne / 100).toDouble() else initial
     val scale = remember(values, kind, max) {
         values?.takeIf { it.isNotEmpty() } ?: when (kind) {
             NumberKind.TIME -> (0..120).map { it * 5.0 }
-            else -> (1..max.toInt().coerceAtLeast(1)).map { it.toDouble() }
+            NumberKind.COUNT -> (1..(max ?: 100.0).toInt().coerceAtLeast(1)).map { it.toDouble() }
+            // Cięższy niż koniec skali dalej ma dać się otworzyć bez utraty.
+            NumberKind.WEIGHT -> (0..maxOf((max ?: MAX_WEIGHT_KG).toInt(), calosc.toInt())).map { it.toDouble() }
         }
     }
-    val start = remember(scale) { scale.indices.minByOrNull { abs(scale[it] - initial) } ?: 0 }
+    var koncowka by remember { mutableIntStateOf(if (zKoncowka) setne % 100 else 0) }
+    // Końcówka spoza podziałki (ciężar sprzed zmiany) też ma swoje miejsce.
+    val koncowki = remember { ((0..95 step 5) + koncowka).distinct().sorted() }
+    val start = remember(scale) { scale.indices.minByOrNull { abs(scale[it] - calosc) } ?: 0 }
     val pos = remember(scale) { Animatable(start.toFloat()) }
     val index by remember(scale) {
         derivedStateOf { pos.value.roundToInt().coerceIn(0, scale.lastIndex) }
@@ -123,6 +140,8 @@ internal fun NumberEntrySheet(
         NumberKind.WEIGHT -> { v -> Loading.fmt(v) }
         NumberKind.COUNT -> { v -> v.toInt().toString() }
     }
+    // Wybrana liczba: kreska pod znacznikiem i - przy ciężarze - końcówka.
+    val wybrane = scale[index] + koncowka / 100.0
     val scope = rememberCoroutineScope()
     fun stepBy(d: Int) {
         scope.launch {
@@ -158,7 +177,7 @@ internal fun NumberEntrySheet(
                 ) {
                     StepKey(Icons.Filled.Add, "Więcej", Modifier) { stepBy(1) }
                     Text(
-                        fmt(scale[index]),
+                        fmt(wybrane),
                         fontSize = 52.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -183,14 +202,48 @@ internal fun NumberEntrySheet(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
+            if (zKoncowka) {
+                FractionRow(koncowki, koncowka) { koncowka = it }
+            }
             Button(
                 onClick = {
-                    val v = scale[index]
-                    onPick(if (kind == NumberKind.WEIGHT) roundKg(v) else v)
+                    onPick(if (kind == NumberKind.WEIGHT) roundKg(wybrane) else wybrane)
                 },
+                // Zero znaczy w planie „bez ciężaru" i ma na to osobny przycisk.
+                enabled = !zKoncowka || wybrane > 0.0,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(14.dp)
             ) { Text("Ustaw", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+/** Koniec skali ciężaru - wyżej nikt tu nie dźwiga, a dłuższa tylko się dłuży. */
+private const val MAX_WEIGHT_KG = 300.0
+
+/** Końcówki ciężaru co 0,05 kg, przewijane w bok. Otwiera się na wybranej. */
+@Composable
+private fun FractionRow(options: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
+    val start = remember { (options.indexOf(selected) - 2).coerceAtLeast(0) }
+    LazyRow(
+        state = rememberLazyListState(start),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+    ) {
+        items(options, key = { it }) { setne ->
+            val wybrana = setne == selected
+            Text(
+                ",%02d".format(setne),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (wybrana) FontWeight.Bold else FontWeight.Normal,
+                color = if (wybrana) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .tap(RoundedCornerShape(12.dp)) { onSelect(setne) }
+                    .background(
+                        if (wybrana) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
         }
     }
 }
