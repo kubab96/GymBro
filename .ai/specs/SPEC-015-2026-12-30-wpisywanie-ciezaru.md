@@ -58,12 +58,12 @@ Rozważane alternatywy:
 
 ## 5. Kryteria akceptacji
 
-- [ ] **K1.** Given edytor jednostki albo formularz ćwiczenia, when patrzę na skok, then jest jedno pole do wpisania i żadnych przycisków z liczbami.
+- [x] **K1.** Given edytor jednostki albo formularz ćwiczenia, when patrzę na skok, then jest jedno pole do wpisania i żadnych przycisków z liczbami.
 - [x] **K2.** Given pole skoku, when wpisuję „1,15" albo „1.15", then plus zmienia ciężar o 1,15.
 - [x] **K3.** Given pole skoku, when je czyszczę, then ćwiczenie jest bez skoku; when wpisuję 0, literę albo ponad 50, then pole jest czerwone, a skok zostaje poprzedni.
-- [ ] **K4.** Given arkusz ciężaru w planie, w treningu albo w poprawce serii, when dotykam dużej liczby i wpisuję 36,15, then „Ustaw" zapisuje 36,15, a rzędu końcówek nie ma.
+- [x] **K4.** Given arkusz ciężaru w planie, w treningu albo w poprawce serii, when dotykam dużej liczby i wpisuję 36,15, then „Ustaw" zapisuje 36,15, a rzędu końcówek nie ma.
 - [x] **K5.** Given wpisane 36,15, when kręcę łukiem albo daję plus o kilogram, then jest 37,15.
-- [ ] **K6.** Given otwarta klawiatura, when patrzę na ekran, then widać pole, w którym piszę, i przycisk kończący.
+- [x] **K6.** Given otwarta klawiatura, when patrzę na ekran, then widać pole, w którym piszę, i przycisk kończący.
 - [x] **K7.** Given ćwiczenie z propozycją, when ręcznie zmieniam serie, powtórzenia, ciężar, przerwę, tryb albo skok, then jego propozycja znika, a propozycje innych ćwiczeń zostają.
 - [ ] **K8.** Given to samo, when wychodzę przez „Nie zapisuj", then propozycja wraca; when zapisuję, then nie ma jej też po ponownym otwarciu.
 - [x] **K9.** Given ćwiczenie z propozycją, when zmieniam tylko kolejność, then propozycja zostaje.
@@ -129,3 +129,4 @@ TAK, telefon:
 | 2026-12-30 | /commit | reviewer: APPROVED. K1, K4, K6 i ponowne otwarcie z K8 czekają na telefon |
 | 2026-12-30 | /commit | 72580ee |
 | 2026-12-30 | /merge | push na `origin/master` |
+| 2026-12-30 | telefon | zainstalowane, sprawdzone bez zapisywania: pole skoku w edytorze i formularzu (K1), puste, „125" i 1,15 (K3), ciężar z klawiatury w planie, „Ustaw" nad klawiaturą (K4, K6), plus zostawia końcówkę (K5), propozycja znika po zmianie serii i wraca po „Nie zapisuj" (K7, K8). Znaleziony błąd: 36,15 widać było jako „6,15" - pole ma teraz stałą szerokość, reviewer: APPROVED. Zostaje: ponowne otwarcie po zapisie (K8), ten sam arkusz w treningu |

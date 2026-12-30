@@ -13,11 +13,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -258,6 +256,14 @@ internal fun NumberEntrySheet(
 private const val MAX_WEIGHT_KG = 300.0
 
 /**
+ * Miejsce na najdłuższy ciężar („300,05"), jeszcze przed łukiem.
+ *
+ * Stałe, a nie na miarę tekstu: pole rosło klatkę po cyfrze, przewijało się
+ * i przy 36,15 na ekranie stało „6,15" (zrzut z telefonu).
+ */
+private val TYPED_WIDTH = 164.dp
+
+/**
  * Duża liczba, którą da się wpisać.
  *
  * Pole powstaje dopiero po dotknięciu i od razu z zaznaczoną całością: przy
@@ -292,7 +298,7 @@ private fun TypedNumber(
             modifier = Modifier
                 .tap(RoundedCornerShape(10.dp)) { onChange(TextFieldValue(shown, TextRange(0, shown.length))) }
                 .then(ramka)
-                .widthIn(min = 72.dp)
+                .width(TYPED_WIDTH)
         )
     } else {
         val focus = remember { FocusRequester() }
@@ -306,7 +312,7 @@ private fun TypedNumber(
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = ramka.widthIn(min = 72.dp).width(IntrinsicSize.Min).focusRequester(focus)
+            modifier = ramka.width(TYPED_WIDTH).focusRequester(focus)
         )
     }
 }
