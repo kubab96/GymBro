@@ -4,7 +4,7 @@
 |---|---|
 | ID | SPEC-014 |
 | Data | 2026-12-30 |
-| Status | in-progress |
+| Status | done |
 | Obszar | gymbro-watch |
 | Gałąź | master |
 
@@ -121,3 +121,5 @@ TAK, zegarek: tytuł „CIĘŻAR · KG" (ten sam co na edycji) i „OK". Mieści
 | 2026-12-30 | /improve | gest liczy od wartości, na której stanął palec, i tylko świeżo po dotknięciu; ciągnięcie z sąsiedniej liczby nie urywa się na jej brzegu; blokada zera dopisana do zakresu (K8) |
 | 2026-12-30 | /runcheck | `check.js` 878 ✅, `fuzz.js` 200 przebiegów ✅, `zeus build` ✅; na kopii z przywróconymi usterkami pada 6 nowych sprawdzeń |
 | 2026-12-30 | /commit | reviewer: APPROVED, kod QR w rozmowie. K1 i K4 czekają na sprawdzenie na nadgarstku; tam też, czy ciągnięcie z sąsiedniej liczby się nie urywa |
+| 2026-12-30 | /commit | 70f82dd |
+| 2026-12-30 | /merge | push na `origin/master` |
