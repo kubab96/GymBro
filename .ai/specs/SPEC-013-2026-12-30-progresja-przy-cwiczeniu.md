@@ -106,9 +106,9 @@ Rozważane alternatywy:
 - [x] **K4.** Given wykonany cel powtórzeń i spełnione reguły progresji, when kończę trening, then propozycja to ciężar z treningu plus jeden skok.
 - [ ] **K5.** Given ciężar 36,15 wysłany z zegarka, when telefon zapisuje serię, then w historii jest 36,15.
 - [ ] **K6.** Given pokrętło ciężaru, when wybieram 73,6 przy skoku 2,5, then da się to zapisać, a plus daje 76,1.
-- [ ] **K7.** Given Profil, when go otwieram, then nie ma sprzętu, maszyn, gryfu ani talerzy, a wszystkie plany i ćwiczenia są widoczne.
-- [ ] **K8.** Given nowe ćwiczenie bez rodzaju, when próbuję zapisać, then się nie da; masa ciała jest zwykłym wyborem.
-- [ ] **K9.** Given zmiana na ekranie „Cel", when wychodzę strzałką, then jest pytanie; bez zmiany pytania nie ma.
+- [x] **K7.** Given Profil, when go otwieram, then nie ma sprzętu, maszyn, gryfu ani talerzy, a wszystkie plany i ćwiczenia są widoczne.
+- [x] **K8.** Given nowe ćwiczenie bez rodzaju, when próbuję zapisać, then się nie da; masa ciała jest zwykłym wyborem.
+- [x] **K9.** Given zmiana na ekranie „Cel", when wychodzę strzałką, then jest pytanie; bez zmiany pytania nie ma.
 - [x] **K10.** Given baza z telefonu, when przechodzi migrację, then serie, treningi, plany i ciężary są bez zmian.
 - [ ] **K11.** Given nowe własne ćwiczenie, when wybieram partię i rodzaj, then skok podpowiada się sam, a po wyczyszczeniu ćwiczenie dalej się zapisuje.
 - [x] **K12.** Given plan FBW z telefonu, when przechodzi migrację, then jego 18 ćwiczeń ma skoki z drugiej tabeli, a pozostałe pozycje planów z pierwszej.
@@ -213,3 +213,4 @@ Do akceptacji:
 | 2026-12-30 | /commit | reviewer: APPROVED. K5, K6, K7, K8, K9 i K11 czekają na sprawdzenie na odblokowanym telefonie |
 | 2026-12-30 | /commit | a7a964d, f3c56b4 |
 | 2026-12-30 | /merge | push na `origin/master` |
+| 2026-12-30 | telefon | ekrany przejrzane na telefonie, bez zapisywania: Profil bez sprzętu (K7), formularz bez rodzaju nie daje zapisać (K8), Cel pyta tylko po zmianie (K9), plus 20 → 21 i minus z powrotem, pokrętło z końcówkami co 0,05. Zostaje: zapis z pokrętła (K6), zapis nowego ćwiczenia (K11) i ciężar z zegarka w historii (K5). Propozycje sprzed migracji zostały ze starymi skokami, zastąpi je następny trening |
