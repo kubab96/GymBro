@@ -225,6 +225,9 @@ function makePhone() {
     twardaGora: false,
     drabinka: null,
     setDrabinka(progi, twarda) { phone.drabinka = progi; phone.twardaGora = !!twarda },
+    // Skok ustawiony przy cwiczeniu w planie; null - ten z planu powyzej.
+    krok: null,
+    setKrok(kg) { phone.krok = kg },
     ladderOf(ex) {
       if (phone.drabinka) return phone.drabinka.slice()
       const w = ex.weight
@@ -274,7 +277,7 @@ function makePhone() {
     podglad() {
       return plan.map((e) => ({
         id: e.id, name: e.name, done: 0, sets: e.sets,
-        weight: e.weight, reps: e.reps, step: e.step,
+        weight: e.weight, reps: e.reps, step: phone.krok || e.step,
         repsFrom: e.repsFrom, repsTo: e.repsTo, entries: [],
         ladder: phone.ladderOf(e), atMin: false, atMax: false,
         restSec: e.restSec, hasWeight: true, unit: 'kg'
@@ -287,7 +290,7 @@ function makePhone() {
       const exercises = lista.map((e) => phone.zOstatniej(e)).map((e) => ({
         id: e.id, name: phone.dluga && e.id === 1 ? DLUGA : e.name,
         done: phone.done[e.id] || 0,
-        sets: e.sets, weight: e.weight, reps: e.reps, step: e.step,
+        sets: e.sets, weight: e.weight, reps: e.reps, step: phone.krok || e.step,
         repsFrom: e.repsFrom, repsTo: e.repsTo,
         entries: (phone.wpisy[e.id] || []).map((w) => {
           const wpis = {
@@ -1825,6 +1828,25 @@ async function main() {
   ok('na prawdziwej granicy staje', page.state.weight === dol,
     page.state.weight + ' vs granica ' + dol)
   phone.setTwardyDol(false)
+
+  section('Pusta drabinka: plus o krok z planu')
+  // Tak odpowiada telefon od SPEC-013: progow nie ma, jest sam skok
+  // ustawiony przy cwiczeniu.
+  phone.setDrabinka([])
+  phone.setKrok(1.15)
+  page.state.editedFor = null
+  await page.send('STATE', {}, false)
+  await flush(); await flush()
+  page.state.weight = 35
+  page.stepWeight(1)
+  ok('plus dodaje dokladnie skok', page.state.weight === 36.15, String(page.state.weight))
+  page.stepWeight(1)
+  ok('i nastepny tez, bez ogona po przecinku', page.state.weight === 37.3, String(page.state.weight))
+  page.stepWeight(-1)
+  page.stepWeight(-1)
+  ok('minus wraca do poczatku', page.state.weight === 35, String(page.state.weight))
+  phone.setKrok(null)
+  phone.setDrabinka(null)
 
   section('Stos z talerzykiem: za koncem listy ciezar zostaje na plytach')
   // Tak liste sklada GearWeights.window: talerzyk 1,15 w srodku, a na obu
